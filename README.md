@@ -2,6 +2,13 @@
 
 整合並強化兩套 Spotify 代理模組，所有腳本、圖示與設定皆完全自託管於本倉庫，**零第三方腳本依賴**，不再需要維護多個 Fork。
 
+## 使用前提
+
+> [!IMPORTANT]
+> **必須開啟 MITM HTTPS 解密才能使用。**
+>
+> 請先在代理工具（Surge / Shadowrocket / Loon / Quantumult X / Stash）中**開啟 MITM（HTTPS 解密）**，並**安裝且信任對應的 CA 憑證**，模組才會生效。模組已自動將解密主機範圍收緊為 `spclient.wg.spotify.com` 與 `*-spclient.spotify.com`。
+
 > **重要提醒**：`full`（完整去廣告版）與 `lite`（輕量版）會攔截相同的 `bootstrap` 與 `customize` 端點，**請擇一啟用，勿同時開啟**。啟用後建議重新登入 Spotify 以套用設定，音質無法設為「超高」。
 
 ## 訂閱連結

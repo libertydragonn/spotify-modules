@@ -1,5 +1,5 @@
 #!name=Spotify(>=iOS15)
-#!desc=部分解鎖 Premium，音質無法設為超高（建議登入後再啟用腳本，重啟 App 等待生效）
+#!desc=必須開啟 MITM HTTPS 解密（並安裝信任 CA 憑證）才能使用；部分解鎖 Premium，音質無法設為超高（建議登入後再啟用腳本，重啟 App 等待生效）
 # 倉庫地址 https://github.com/libertydragonn/spotify-modules
 # 功能: 1.去除播放廣告 2.歌手/專輯列表正常展示 3.去除隨機播放
 

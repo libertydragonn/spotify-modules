@@ -1,5 +1,5 @@
 #!name = Spotify
-#!desc = Removes Spotify ads and unlocks some premium features. Audio quality cannot be set to Very High. Optional: hide the discovery feed on the Now Playing screen, the membership info in Settings, the AI DJ and the podcast recommendations on Home. Log in again after enabling the plugin to apply the full configuration.
+#!desc = Requires MITM HTTPS decryption (with a trusted CA certificate) to work. Removes Spotify ads and unlocks some premium features. Audio quality cannot be set to Very High. Optional: hide the discovery feed on the Now Playing screen, the membership info in Settings, the AI DJ and the podcast recommendations on Home. Log in again after enabling the plugin to apply the full configuration.
 #!openUrl = https://github.com/libertydragonn/spotify-modules
 #!author = devchristian1337
 #!tag = Spotify, AdBlock, Premium

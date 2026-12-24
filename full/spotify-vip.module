@@ -1,5 +1,5 @@
 #!name=Spotify Premium
-#!desc=部分解鎖 Premium 並移除廣告，建議重新登入，音質無法設為超高
+#!desc=必須開啟 MITM HTTPS 解密（並安裝信任 CA 憑證）才能使用；部分解鎖 Premium 並移除廣告，建議重新登入，音質無法設為超高
 #!icon=https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/icons/spotify.png
 #!homepage=https://github.com/libertydragonn/spotify-modules
 #!author=devchristian1337
