@@ -1,0 +1,54 @@
+# Spotify Modules (Hardened Unified Repo)
+
+整合並強化兩套 Spotify 代理模組，所有腳本、圖示與設定皆完全自託管於本倉庫，**零第三方腳本依賴**，不再需要維護多個 Fork。
+
+> **重要提醒**：`full`（完整去廣告版）與 `lite`（輕量版）會攔截相同的 `bootstrap` 與 `customize` 端點，**請擇一啟用，勿同時開啟**。啟用後建議重新登入 Spotify 以套用設定，音質無法設為「超高」。
+
+## 訂閱連結
+
+### `full` — 完整去廣告版（基於 `devchristian1337/loon-plugins`）
+
+包含播放、首頁、搜尋、捲動廣告移除、新版 Spotify 設定端點支援（9.1.98+），以及可選的 Podcast 推薦隱藏。
+
+| 用戶端 | 連結 |
+| :--- | :--- |
+| Surge / Shadowrocket (`.module`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/full/spotify-vip.module` |
+| Loon (`.lpx`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/full/spotify-vip.lpx` |
+
+### `lite` — 輕量版（基於 `app2smile/rules`）
+
+僅修改帳號屬性並修正歌手/專輯清單展示，腳本體積小、零壓縮與零外部依賴。
+
+| 用戶端 | 連結 |
+| :--- | :--- |
+| Surge / Shadowrocket (`.module`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lite/spotify.module` |
+| Loon (`.plugin`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lite/spotify.plugin` |
+| Quantumult X (`.conf`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lite/spotify.conf` |
+| Stash (`.stoverride`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lite/spotify.stoverride` |
+
+## 已執行的安全性強化
+
+1. **消除第三方供應鏈風險**：所有 `script-path`、`url`、`icon`、`homepage`、`openUrl` 皆改指向本倉庫 `libertydragonn/spotify-modules`，並移除 `lite/spotify.module` 的 `script-update-interval=0`（加上 `timeout=10`）。
+2. **移除壓縮混淆與內嵌程式庫**：
+   - `full/tools/build-spotify.mjs` 移除 `terser` 依賴，`full/scripts/spot-proto-ev3.js` 改以未壓縮可讀 JS 產出並附 `full/src/proto.js` SHA-256。
+   - `lite/scripts/spotify-proto.js` 以零依賴、可讀的 wire-format protobuf 實作取代原本內嵌的 63 KB 壓縮 `protobuf.js`，並移除 `$notification.post` URL 洩漏與當機問題。
+3. **收緊 MITM 與 URL 正則**：
+   - 所有設定的 MITM 主機皆收緊為 `spclient.wg.spotify.com, *-spclient.spotify.com`。
+   - 所有 URL 正則皆嚴格錨定 `^https:\/\/(?:spclient\.wg|[\w-]+-spclient)\.spotify\.com(?::443)?\/`。
+   - `full/spotify-vip.lpx` 中的 AI DJ 條件重寫亦已錨定至 Spotify 主機。
+4. **修正參數與輔助腳本**：
+   - `full/spotify-vip.module` 補齊 `#!arguments=hide_podcast_recs:false`、`max-size=0` 並移除 `header-del if-none-match` 多餘單引號；`full/scripts/spot-NoHomeAd.js` 同時安全支援 Loon 物件與 Surge/Shadowrocket 字串 `$argument`。
+   - `lite/scripts/spotify-json.js` 僅在 Spotify 主機移除 `:443` 並僅替換查詢參數 `platform=iphone`；`lite/scripts/spotify-qx-header.js` 改為複製 headers 並以不分大小寫刪除 `If-None-Match`。
+
+## 建置與測試
+
+零依賴，不需執行 `npm install`：
+
+```bash
+npm run build
+npm test
+```
+
+## 授權與致謝
+
+本倉庫採用 MIT License（詳見 [LICENSE](./LICENSE)），保留原作者 `devchristian1337` 與 `app2smile` 之版權聲明。
