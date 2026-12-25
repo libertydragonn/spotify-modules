@@ -34,14 +34,23 @@
 | Quantumult X (`.conf`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lite/spotify.conf` |
 | Stash (`.stoverride`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lite/spotify.stoverride` |
 
-### `lyrics` — Spotify 歌詞翻譯（Google 翻譯，免 API Key）
+### `lyrics` — Spotify 歌詞翻譯（選填 AI 語境翻譯 + 免費 Google 翻譯）
 
-以多端點 **Google 翻譯**自動備援（`android-at` POST → `ios-it` → `dict-chrome-ex` → `gtx`）取代原 `app2smile/rules` 的百度翻譯版本，不需申請任何 API Key，可降低單一 VPS／機房 IP 遇到 HTTP 429 的機率。預設語言為 `zh-TW`（可透過參數 `lang` 改為 `zh-CN`、`en`、`ja`、`ko` 等）。
+預設**免 API Key** 使用多端點 **Google 翻譯**自動備援（`android-at` POST → `ios-it` → `dict-chrome-ex` → `gtx`），取代原 `app2smile/rules` 的百度翻譯版本，降低單一 VPS／機房 IP 遇到 HTTP 429 的機率。預設語言為 `zh-TW`（可透過參數 `lang` 改為 `zh-CN`、`en`、`ja`、`ko` 等）。
+
+> **選填 AI 語境翻譯（BYOK，嚴格優先順序）**：若想讓俚語、雙關與隱喻翻得更到位，可填入以下任一或全部免費 API Key，腳本會依序呼叫並於失敗／限流／超時／內容封鎖／格式異常時自動降級（留空則完全不呼叫 AI）：
+> 1. **Google Gemini（`geminiKey`）**：`gemini-helium` → `gemini-3.5-flash-lite`（強制 `thinkingLevel: "MINIMAL"` 壓低延遲與輸出；需連線台灣／日本／新加坡／美國等支援地區代理節點，不支援香港 IP；Google AI Studio 免費層免綁卡，每日重置配額）。
+> 2. **OpenRouter 免費路由（`openrouterKey`）**：`openrouter/free`（未儲值免費帳號預設每日 50 次請求，適合當作第二備援）。
+> 3. **Cloudflare Workers AI（`cfAccountId` + `cfToken`）**：`@cf/meta/llama-3.3-70b-instruct-fp8-fast`（需兩者同時填寫；免費層每日 10,000 Neurons，啟用 `options.rejectIfBusy: true` 快速失敗不排隊）。
+> 4. **免費 Google 翻譯保底**：上述 AI 全部失敗、冷卻中或留空時自動退回（純 Google 模式硬超時預算 `3.2s`；啟用 AI 時總預算 `9.0s`，並保留 `2.2s` 給 Google 翻譯保底）。
+>
+> - **設定方式**：Surge / Shadowrocket / Loon / Stash 直接在模組參數填入 `geminiKey`、`openrouterKey`、`cfAccountId`、`cfToken`（亦可進階覆寫 `geminiModel`、`openrouterModel`、`cfModel`）；Quantumult X 請在 `$prefs` 寫入對應鍵名 `spotify_lyrics_gemini_key`、`spotify_lyrics_openrouter_key`、`spotify_lyrics_cf_account_id`、`spotify_lyrics_cf_token`（可選 `spotify_lyrics_gemini_model`、`spotify_lyrics_openrouter_model`、`spotify_lyrics_cf_model`）。
+> - **快取與冷卻隔離**：AI 與 Google 翻譯使用各自獨立的本機雜湊快取命名空間，填入 Key 後不會吃到舊的 Google 機翻快取；API 金鑰僅透過 HTTP 標頭傳送給各自官方主機，**不會**放入 URL、日誌或本機快取。
 
 > **顯示模式（`mode`）與相容性**：
-> - **`mode=bilingual`（預設，推薦）**：直接在每句歌詞與預覽行（`preview_lines` / field 17）下方內嵌譯文（`原文\n繁體中文`），同步將 `SYLLABLE_SYNCED` 降回 `LINE_SYNCED` 以保持整行高亮；**免點選原生翻譯選單，日語／韓語／英語等沒有官方翻譯按鈕的歌也能直接顯示繁體中文**（已確認 Spotify iOS 9.2.x 原生選單會忽略 `zh-Hant` 譯文）。即使 `translation_languages`（field 19）標示官方有提供翻譯，雙語模式也不會跳過：若回應內已有官方 `alternatives`（field 9）的繁中則直接內嵌，若僅有官方簡中則轉成繁中（`zh-CN → zh-TW`）以優先保留官方語意；若無預載內容則直接翻譯。
+> - **`mode=bilingual`（預設，推薦）**：直接在每句歌詞與預覽行（`preview_lines` / field 17）下方內嵌譯文（`原文\n繁體中文`），同步將 `SYLLABLE_SYNCED` 降回 `LINE_SYNCED` 以保持整行高亮；**免點選原生翻譯選單，日語／韓語／英語等沒有官方翻譯按鈕的歌也能直接顯示繁體中文**（已確認 Spotify iOS 9.2.x 原生選單會忽略 `zh-Hant` 譯文）。即使 `translation_languages`（field 19）標示官方有提供翻譯，雙語模式也不會跳過：若回應內已有官方 `alternatives`（field 9）的繁中則直接內嵌，若僅有官方簡中則轉成繁中（`zh-CN → zh-TW`）以優先保留官方語意且不浪費 AI 配額；若無預載內容才進入 AI / Google 翻譯。
 > - **`mode=native`（可選）**：將標準 BCP-47 語言代碼（例如 `zh-Hant`、`zh-Hans`）寫入 `alternatives`（field 9）與 `translation_languages`（field 19），保留原句外觀供原生翻譯選單切換。
-> - `lyrics` 涵蓋 `/color-lyrics/v2/track/` 與離線下載 `/color-lyrics/v2/download/track/`，**可與 `full` 或 `lite` 同時啟用（或單獨使用）**。腳本採用純 body 回傳（不改寫 HTTP/2 回應標頭），並強化翻譯品質與首次載入速度：優先使用 `android-at` POST 單次全曲送譯保留上下文（其餘 GET 端點精簡並行分批）、依 Spotify 標示語言傳送明確 `sl=`（日韓曲純拉丁批次自動改 `sl=auto`）、多句分行重建與 70% 對齊覆蓋率檢查、略過純擬聲吟唱（`Ooh`、`La la la` 等）與清理多餘換行／引號／重複譯文、記住可用端點與 5 分鐘失敗冷卻、冷啟動 450ms 錯峰競速、內容雜湊本機翻譯快取（最多 16 首、24 小時，不含歌曲 ID 或憑證）與 **3.2 秒硬超時預算**，即使 Google 翻譯慢或限流也會在 Spotify iOS 逾時前放行原本歌詞。僅以不帶 Cookie 的請求傳送去重後的純歌詞文字，**不會**轉送 Spotify 請求標頭、Cookie、Authorization Token 或歌曲 ID。
+> - `lyrics` 涵蓋 `/color-lyrics/v2/track/` 與離線下載 `/color-lyrics/v2/download/track/`，**可與 `full` 或 `lite` 同時啟用（或單獨使用）**。腳本採用純 body 回傳（不改寫 HTTP/2 回應標頭），並強化翻譯品質與首次載入速度：優先使用 `android-at` POST 單次全曲送譯保留上下文（其餘 GET 端點精簡並行分批）、依 Spotify 標示語言傳送明確 `sl=`（日韓曲純拉丁批次自動改 `sl=auto`）、多句分行重建與 70% 對齊覆蓋率檢查、略過純擬聲吟唱（`Ooh`、`La la la` 等）與清理多餘換行／引號／重複譯文、記住可用端點與冷卻機制、冷啟動 450ms 錯峰競速、內容雜湊本機翻譯快取（最多 16 首、24 小時，不含歌曲 ID 或憑證）。僅以不帶 Cookie 的請求傳送去重後的純歌詞文字，**不會**轉送 Spotify 請求標頭、Cookie、Authorization Token 或歌曲 ID。
 
 | 用戶端 | 連結 |
 | :--- | :--- |
@@ -56,7 +65,7 @@
 2. **移除壓縮混淆與內嵌程式庫**：
    - `full/tools/build-spotify.mjs` 移除 `terser` 依賴，`full/scripts/spot-proto-ev3.js` 改以未壓縮可讀 JS 產出並附 `full/src/proto.js` SHA-256。
    - `lite/scripts/spotify-proto.js` 以零依賴、可讀的 wire-format protobuf 實作取代原本內嵌的 63 KB 壓縮 `protobuf.js`，並移除 `$notification.post` URL 洩漏與當機問題。
-   - `lyrics/scripts/spotify-lyrics.js` 以零依賴實作取代原本內嵌的 `protobuf-ts`、`md5` 與 `Env.min.js`，移除百度翻譯 API，改以無 Cookie 的 4 端點 Google 翻譯自動備援（`android-at` POST 單次全曲優先 → `ios-it` → `dict-chrome-ex` 逐行重複 `&q=` → `gtx`；支援明確 `sl=`、官方 `alternatives` 優先重用與簡轉繁、擬聲詞過濾、多句對齊重建與覆蓋率檢查、並行分批、端點記憶與冷卻、冷啟動錯峰競速、內容雜湊本機快取與 3.2 秒硬超時預算；支援 `mode=bilingual` 雙語內嵌含 `preview_lines` 與 `mode=native` BCP-47 field 9 + field 19；純 body `$done` 回傳不改寫 HTTP/2 回應標頭），且不將 Spotify 憑證或錯誤 URL 洩漏至通知。
+   - `lyrics/scripts/spotify-lyrics.js` 以零依賴實作取代原本內嵌的 `protobuf-ts`、`md5` 與 `Env.min.js`，移除百度翻譯 API，改以無 Cookie 的選填 BYOK AI 翻譯鏈（Google Gemini `gemini-helium` → `gemini-3.5-flash-lite` → OpenRouter `openrouter/free` → Cloudflare Workers AI `@cf/meta/llama-3.3-70b-instruct-fp8-fast`）與 4 端點 Google 翻譯自動備援（`android-at` POST 單次全曲優先 → `ios-it` → `dict-chrome-ex` 逐行重複 `&q=` → `gtx`；API 金鑰僅透過 HTTP 標頭傳送且不寫入 URL／日誌／快取；支援明確 `sl=`、官方 `alternatives` 優先重用與簡轉繁、擬聲詞過濾、多句對齊重建與覆蓋率檢查、並行分批、端點記憶與冷卻、冷啟動錯峰競速、AI／MT 獨立命名空間快取與硬超時預算；支援 `mode=bilingual` 雙語內嵌含 `preview_lines` 與 `mode=native` BCP-47 field 9 + field 19；純 body `$done` 回傳不改寫 HTTP/2 回應標頭），且不將 Spotify 憑證或錯誤 URL 洩漏至通知。
 3. **保護正版 Premium 與新版歌詞翻譯**：
    - `full` 與 `lite` 偵測到 `type=premium` 且 `catalogue=premium` 時會自動放行原始回應；`full` 並以本機布林旗標跳過後續 `remote-config-resolver` 覆寫，同時在免費帳號上保留伺服器下發的 `lyrics`／`translation` 新版旗標，並停止對免費帳號偽造 `lyrics-offline` / `ios-feature-lyrics.lyrics_offline_enabled`（避免觸發無權限的離線歌詞下載 403）。
 4. **收緊 MITM 與 URL 正則**：

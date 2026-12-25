@@ -1,5 +1,5 @@
 /**
- * Spotify Lyrics Translation via Google Translate (zero-dependency, no API key required).
+ * Spotify Lyrics Translation via optional AI LLMs + Google Translate fallback (zero-dependency).
  * Replaces Baidu Translate and removes bundled protobuf-ts / md5 / Env libraries.
  *
  * Features:
@@ -8,14 +8,20 @@
  *   so Traditional Chinese works reliably on Spotify iOS 9.2.x even without an official
  *   translation button. Optional mode=native injects BCP-47 tags into alternatives (field 9)
  *   and translation_languages (field 19).
- * - Multi-endpoint Google Translate fallback chain (android-at POST -> ios-it -> dict-chrome-ex -> gtx)
- *   preferring full-song context first (single-shot POST on android-at; compact parallel GET batches
- *   otherwise), explicit sl=<sourceLang> (smart Latin fallback for ja/ko), official alternatives
- *   reuse (embed official zh-Hant directly or convert official zh-Hans -> zh-TW), vocalization
- *   filtering, line-boundary reconstruction with 70% alignment coverage check, preferred-provider
- *   memory & 5-min failure cooldown, cold-start staggered hedging (450ms), local content-hashed
- *   translation cache (no track IDs/tokens stored), and a 3.2s hard time budget so slow responses
- *   always pass through before Spotify iOS times out on 1st load.
+ * - Optional BYOK AI LLM translation chain (strict priority order, falls back seamlessly to free
+ *   Google Translate whenever unconfigured, rate-limited, blocked, invalid, or timed out):
+ *     1. Google Gemini (geminiKey): gemini-helium -> gemini-3.5-flash-lite (minimal thinking)
+ *     2. OpenRouter free (openrouterKey): openrouter/free
+ *     3. Cloudflare Workers AI free (cfAccountId + cfToken): @cf/meta/llama-3.3-70b-instruct-fp8-fast
+ *     4. Free Google Translate fallback: android-at POST -> ios-it -> dict-chrome-ex -> gtx
+ * - Multi-endpoint Google Translate fallback chain preferring full-song context first
+ *   (single-shot POST on android-at; compact parallel GET batches otherwise), explicit sl=<sourceLang>
+ *   (smart Latin fallback for ja/ko), official alternatives reuse (embed official zh-Hant directly
+ *   or convert official zh-Hans -> zh-TW), vocalization filtering, line-boundary reconstruction with
+ *   70% alignment coverage check, preferred-provider memory & 5-min failure cooldown, cold-start
+ *   staggered hedging (450ms), local content-hashed translation cache (namespaced separately for
+ *   AI vs MT, no track IDs/tokens/keys stored), and hard time budgets (3.2s pure Google Translate,
+ *   9.0s with 2.2s Google reserve when AI keys are configured).
  * - Rewrites both LyricsLine (field 2) and preview_lines (field 17) in bilingual mode.
  * - Returns body-only via $done({ body }) / $done({ bodyBytes }) without mutating HTTP/2
  *   response headers (matching working Shadowrocket/Surge/Loon/Stash protobuf scripts).
@@ -25,8 +31,10 @@
  *     https://<region>-spclient.wg.spotify.com/color-lyrics/v2/(download/)track/<id>
  *     https://spclient.wg.spotify.com/color-lyrics/v2/(download/)track/<id>
  *
- * Privacy: ONLY deduplicated lyric text lines are sent to Google Translate without cookies.
- * Spotify headers, cookies, Authorization tokens, and track IDs are never forwarded or cached.
+ * Privacy: ONLY deduplicated lyric text lines are sent to configured AI providers / Google Translate
+ * without cookies. API keys are sent only via HTTP headers to their own provider host, never in
+ * query strings, logs, or cache. Spotify headers, cookies, Authorization tokens, and track IDs are
+ * never forwarded or cached.
  *
  * ColorLyricsResponse wire schema:
  *   ColorLyricsResponse  1: LyricsResponse
@@ -49,11 +57,27 @@ const DEFAULT_MODE = "bilingual";
 const LANG_RE = /^[a-z]{2,3}(?:-[A-Za-z]{2,4}){0,2}$/;
 const MAX_TOTAL_MS = 3200;
 const MAX_REQ_MS = 1800;
+const AI_TOTAL_MS = 9000;
+const AI_GOOGLE_RESERVE_MS = 2200;
+const AI_REQ_MS = 4500;
 const HEDGE_DELAY_MS = 450;
 const MIN_REMAINING_MS = 250;
 const MAX_PARALLEL_BATCHES = 4;
 const PROVIDER_STORE_KEY = "spotify_lyrics_provider_v1";
 const PROVIDER_COOLDOWN_MS = 5 * 60 * 1000;
+const AI_STATE_STORE_KEY = "spotify_lyrics_ai_state_v1";
+const AI_COOLDOWN_MS = 5 * 60 * 1000;
+const AI_AUTH_COOLDOWN_MS = 10 * 60 * 1000;
+const AI_ERR_COOLDOWN_MS = 2 * 60 * 1000;
+const AI_MAX_LINES = 120;
+const AI_MAX_CHARS = 6000;
+const DEFAULT_GEMINI_MODELS = ["gemini-helium", "gemini-3.5-flash-lite"];
+const DEFAULT_OPENROUTER_MODEL = "openrouter/free";
+const DEFAULT_CF_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+const GEMINI_MODEL_RE = /^[A-Za-z0-9._-]+$/;
+const OPENROUTER_MODEL_RE = /^[A-Za-z0-9._:/-]+$/;
+const CF_ACCOUNT_ID_RE = /^[a-fA-F0-9]{16,64}$/;
+const CF_MODEL_RE = /^@[A-Za-z0-9._/-]+$/;
 const CACHE_STORE_KEY = "spotify_lyrics_cache_v1";
 const CACHE_MAX_ENTRIES = 16;
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -520,29 +544,109 @@ function headerValue(headers, name) {
   return "";
 }
 
-function resolveTargetLang() {
-  let raw = "";
-  if (typeof $argument === "object" && $argument && typeof $argument.lang === "string") {
-    raw = $argument.lang.trim();
-  } else if (typeof $argument === "string") {
-    const match = /(?:^|&)lang="?([^"&]+)"?(?:&|$)/.exec($argument);
-    if (match) raw = match[1].trim();
+function readRawArgument(name) {
+  if (typeof $argument === "object" && $argument && typeof $argument[name] === "string") {
+    return $argument[name].trim();
   }
+  if (typeof $argument === "string") {
+    const parts = $argument.split("&");
+    const prefix = name + "=";
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      if (part.indexOf(prefix) === 0) {
+        let val = part.slice(prefix.length).trim();
+        if (val.length >= 2 && val.charAt(0) === '"' && val.charAt(val.length - 1) === '"') {
+          val = val.slice(1, -1).trim();
+        }
+        return val;
+      }
+    }
+  }
+  return "";
+}
+
+function cleanOptionalValue(raw) {
+  const val = String(raw || "").trim();
+  if (!val) return "";
+  if (/^\{\{\{.*\}\}\}$/.test(val) || /^\$\{.*\}$/.test(val) || /^<.*>$/.test(val)) return "";
+  if (/^(?:null|undefined|none)$/i.test(val)) return "";
+  if (/[\s\r\n]/.test(val)) return "";
+  return val;
+}
+
+function readConfigSecret(argName, storeKey) {
+  const fromArg = cleanOptionalValue(readRawArgument(argName));
+  if (fromArg) return fromArg;
+  return cleanOptionalValue(readStore(storeKey));
+}
+
+function resolveTargetLang() {
+  const raw = readRawArgument("lang");
   if (LANG_RE.test(raw)) return raw;
   return DEFAULT_LANG;
 }
 
 function resolveMode() {
-  let raw = "";
-  if (typeof $argument === "object" && $argument && typeof $argument.mode === "string") {
-    raw = $argument.mode.trim();
-  } else if (typeof $argument === "string") {
-    const match = /(?:^|&)mode="?([^"&]+)"?(?:&|$)/.exec($argument);
-    if (match) raw = match[1].trim();
-  }
-  const lower = raw.toLowerCase();
+  const lower = readRawArgument("mode").toLowerCase();
   if (lower === "bilingual" || lower === "native") return lower;
   return DEFAULT_MODE;
+}
+
+function resolveAiConfig() {
+  const rawGeminiModel = readConfigSecret("geminiModel", "spotify_lyrics_gemini_model");
+  const rawOpenRouterModel = readConfigSecret("openrouterModel", "spotify_lyrics_openrouter_model");
+  const rawCfAccountId = readConfigSecret("cfAccountId", "spotify_lyrics_cf_account_id");
+  const rawCfModel = readConfigSecret("cfModel", "spotify_lyrics_cf_model");
+  return {
+    geminiKey: readConfigSecret("geminiKey", "spotify_lyrics_gemini_key"),
+    geminiModel: GEMINI_MODEL_RE.test(rawGeminiModel) ? rawGeminiModel : "",
+    openrouterKey: readConfigSecret("openrouterKey", "spotify_lyrics_openrouter_key"),
+    openrouterModel: OPENROUTER_MODEL_RE.test(rawOpenRouterModel) ? rawOpenRouterModel : DEFAULT_OPENROUTER_MODEL,
+    cfAccountId: CF_ACCOUNT_ID_RE.test(rawCfAccountId) ? rawCfAccountId : "",
+    cfToken: readConfigSecret("cfToken", "spotify_lyrics_cf_token"),
+    cfModel: CF_MODEL_RE.test(rawCfModel) ? rawCfModel : DEFAULT_CF_MODEL,
+  };
+}
+
+function buildAiProviders(aiConfig) {
+  const list = [];
+  if (!aiConfig) return list;
+  if (aiConfig.geminiKey) {
+    const models = [];
+    if (aiConfig.geminiModel) models.push(aiConfig.geminiModel);
+    for (let i = 0; i < DEFAULT_GEMINI_MODELS.length; i++) {
+      if (models.indexOf(DEFAULT_GEMINI_MODELS[i]) === -1) models.push(DEFAULT_GEMINI_MODELS[i]);
+    }
+    for (let i = 0; i < models.length; i++) {
+      list.push({ type: "gemini", name: "gemini:" + models[i], model: models[i] });
+    }
+  }
+  if (aiConfig.openrouterKey) {
+    list.push({
+      type: "openrouter",
+      name: "openrouter:" + aiConfig.openrouterModel,
+      model: aiConfig.openrouterModel,
+    });
+  }
+  if (aiConfig.cfAccountId && aiConfig.cfToken) {
+    list.push({
+      type: "cloudflare",
+      name: "cloudflare:" + aiConfig.cfModel,
+      model: aiConfig.cfModel,
+    });
+  }
+  return list;
+}
+
+function sanitizeLogText(msg, aiConfig) {
+  let out = String(msg || "");
+  if (!aiConfig) return out;
+  const secrets = [aiConfig.geminiKey, aiConfig.openrouterKey, aiConfig.cfToken, aiConfig.cfAccountId];
+  for (let i = 0; i < secrets.length; i++) {
+    const s = secrets[i];
+    if (s) out = out.split(s).join("[redacted]");
+  }
+  return out;
 }
 
 function baseLanguage(lang) {
@@ -823,6 +927,27 @@ function loadProviderState(now) {
 
 function saveProviderState(state) {
   writeStore(PROVIDER_STORE_KEY, JSON.stringify(state));
+}
+
+function loadAiState(now) {
+  const state = { cooldowns: {} };
+  const raw = readStore(AI_STATE_STORE_KEY);
+  if (!raw) return state;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && parsed.cooldowns && typeof parsed.cooldowns === "object") {
+      const keys = Object.keys(parsed.cooldowns);
+      for (let i = 0; i < keys.length; i++) {
+        const exp = parsed.cooldowns[keys[i]];
+        if (typeof exp === "number" && exp > now) state.cooldowns[keys[i]] = exp;
+      }
+    }
+  } catch (e) {}
+  return state;
+}
+
+function saveAiState(state) {
+  writeStore(AI_STATE_STORE_KEY, JSON.stringify({ cooldowns: state.cooldowns }));
 }
 
 function buildProviderOrder(state, now) {
@@ -1236,7 +1361,7 @@ function mergeMap(src, dst) {
 
 async function translateLines(uniqueLines, sourceLang, googleLang, deadline) {
   const now = Date.now();
-  const cacheKey = hashCacheKey(googleSourceLang(sourceLang) + "\0" + googleLang + "\0" + uniqueLines.join("\n"));
+  const cacheKey = hashCacheKey("mt\0" + googleSourceLang(sourceLang) + "\0" + googleLang + "\0" + uniqueLines.join("\n"));
   const cachedMap = readLyricsCache(cacheKey, uniqueLines, now);
   if (cachedMap) {
     return { transMap: cachedMap, providerName: "cache", batchCount: 0 };
@@ -1389,6 +1514,325 @@ async function translateLines(uniqueLines, sourceLang, googleLang, deadline) {
   throw new Error("all providers failed: " + failures.join("; "));
 }
 
+// ---------------------------------------------------------------------------------------------------
+// Optional BYOK AI LLM translation helpers (Gemini -> OpenRouter -> Cloudflare Workers AI).
+
+function targetLanguageName(targetLang) {
+  const canonical = canonicalLang(targetLang);
+  if (canonical === "zh-hant") return "Traditional Chinese (繁體中文，台灣慣用語)";
+  if (canonical === "zh-hans") return "Simplified Chinese (简体中文)";
+  if (canonical === "ja") return "Japanese";
+  if (canonical === "ko") return "Korean";
+  if (canonical === "en") return "English";
+  return spotifyLanguageCode(targetLang);
+}
+
+function buildLyricsAiPrompts(lines, sourceLang, targetLang) {
+  const targetName = targetLanguageName(targetLang);
+  const systemPrompt =
+    "You are an expert song-lyrics translator. Translate the given JSON array of unique lyric lines into " +
+    targetName +
+    ". Use the full song context to preserve tone, persona, idioms, slang, metaphors, and double entendres " +
+    "naturally rather than stiff literal translation. Keep each line concise and subtitle-friendly. " +
+    'Return ONLY valid JSON matching {"t":[...]} with the exact same array length and order as input, ' +
+    "one single-line translated string per element. Do not merge, split, skip, number, or add explanations.";
+  const userPrompt =
+    "Source language: " +
+    (sourceLang || "auto") +
+    "\nTranslate all " +
+    lines.length +
+    " lines:\n" +
+    JSON.stringify(lines);
+  return { systemPrompt, userPrompt };
+}
+
+function extractGeminiText(bodyText) {
+  const data = JSON.parse(bodyText);
+  if (data && data.error) {
+    throw new Error(data.error.message || data.error.status || "Gemini API error");
+  }
+  if (data && data.promptFeedback && data.promptFeedback.blockReason) {
+    throw makeControlError("blocked:" + data.promptFeedback.blockReason, true);
+  }
+  const cand = data && Array.isArray(data.candidates) ? data.candidates[0] : null;
+  if (!cand) throw new Error("empty candidates");
+  let text = "";
+  const parts = cand.content && Array.isArray(cand.content.parts) ? cand.content.parts : [];
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (part && typeof part.text === "string" && !part.thought) {
+      text += part.text;
+    }
+  }
+  const finishReason = typeof cand.finishReason === "string" ? cand.finishReason : "";
+  if (
+    finishReason === "MAX_TOKENS" ||
+    finishReason === "RECITATION" ||
+    finishReason === "SAFETY" ||
+    finishReason === "PROHIBITED_CONTENT" ||
+    (!text.trim() && (finishReason === "BLOCKLIST" || finishReason === "SPII"))
+  ) {
+    throw makeControlError("finishReason:" + finishReason, true);
+  }
+  if (!text.trim()) throw new Error("empty Gemini response");
+  return text;
+}
+
+function extractOpenAiText(bodyText, label) {
+  const data = JSON.parse(bodyText);
+  if (data && data.error) {
+    throw new Error((data.error && data.error.message) || String(data.error));
+  }
+  if (data && data.success === false && Array.isArray(data.errors) && data.errors[0]) {
+    throw new Error(data.errors[0].message || String(data.errors[0]));
+  }
+  const msg = data && Array.isArray(data.choices) && data.choices[0] ? data.choices[0].message : null;
+  if (msg) {
+    if (typeof msg.content === "string" && msg.content.trim()) return msg.content;
+    if (Array.isArray(msg.content)) {
+      const joined = msg.content
+        .map(function (p) {
+          return p && typeof p.text === "string" ? p.text : "";
+        })
+        .join("");
+      if (joined.trim()) return joined;
+    }
+  }
+  if (data && data.result && typeof data.result.response === "string" && data.result.response.trim()) {
+    return data.result.response;
+  }
+  if (data && typeof data.response === "string" && data.response.trim()) {
+    return data.response;
+  }
+  throw new Error("empty " + label + " response");
+}
+
+function parseAiTranslationArray(rawText, batch, transMap) {
+  let cleaned = String(rawText || "").replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+  const fenceMatch = /```(?:json)?\s*([\s\S]*?)\s*```/i.exec(cleaned);
+  if (fenceMatch) cleaned = fenceMatch[1].trim();
+  let parsed;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch (e) {
+    const objStart = cleaned.indexOf("{");
+    const objEnd = cleaned.lastIndexOf("}");
+    const arrStart = cleaned.indexOf("[");
+    const arrEnd = cleaned.lastIndexOf("]");
+    if (objStart !== -1 && objEnd > objStart) {
+      parsed = JSON.parse(cleaned.slice(objStart, objEnd + 1));
+    } else if (arrStart !== -1 && arrEnd > arrStart) {
+      parsed = JSON.parse(cleaned.slice(arrStart, arrEnd + 1));
+    } else {
+      throw makeControlError("invalid AI JSON", true);
+    }
+  }
+  const arr = Array.isArray(parsed)
+    ? parsed
+    : parsed && Array.isArray(parsed.t)
+      ? parsed.t
+      : parsed && Array.isArray(parsed.translations)
+        ? parsed.translations
+        : parsed && Array.isArray(parsed.lines)
+          ? parsed.lines
+          : null;
+  if (!Array.isArray(arr) || arr.length !== batch.length) {
+    throw makeControlError(
+      "AI line count mismatch (" + (Array.isArray(arr) ? arr.length : "invalid") + "/" + batch.length + ")",
+      true,
+    );
+  }
+  const cleanedLines = [];
+  let changedCount = 0;
+  for (let i = 0; i < batch.length; i++) {
+    if (typeof arr[i] !== "string" || !arr[i].trim()) {
+      throw makeControlError("AI returned empty line", true);
+    }
+    const lineOut = cleanTranslatedLine(batch[i], arr[i]);
+    cleanedLines.push(lineOut);
+    if (lineOut !== batch[i]) changedCount++;
+  }
+  if (batch.length >= 3 && changedCount === 0) {
+    throw makeControlError("AI returned untranslated batch", true);
+  }
+  for (let i = 0; i < batch.length; i++) {
+    transMap.set(batch[i], cleanedLines[i]);
+  }
+}
+
+function buildAiChunks(uniqueLines) {
+  const chunks = [];
+  let current = [];
+  let chars = 0;
+  for (let i = 0; i < uniqueLines.length; i++) {
+    const line = uniqueLines[i];
+    const added = current.length === 0 ? line.length : line.length + 1;
+    if (current.length > 0 && (current.length >= AI_MAX_LINES || chars + added > AI_MAX_CHARS)) {
+      chunks.push(current);
+      current = [];
+      chars = 0;
+    }
+    current.push(line);
+    chars += current.length === 1 ? line.length : line.length + 1;
+  }
+  if (current.length > 0) chunks.push(current);
+  return chunks;
+}
+
+async function runAiChunk(provider, chunk, sourceLang, targetLang, aiConfig, aiDeadline) {
+  const remaining = aiDeadline - Date.now();
+  if (remaining < MIN_REMAINING_MS) throw makeControlError("AI budget exceeded", true);
+  const reqTimeoutMs = Math.min(AI_REQ_MS, remaining);
+  const prompts = buildLyricsAiPrompts(chunk, sourceLang, targetLang);
+  let url = "";
+  let headers = {};
+  let payload = null;
+
+  if (provider.type === "gemini") {
+    url =
+      "https://generativelanguage.googleapis.com/v1beta/models/" +
+      encodeURIComponent(provider.model) +
+      ":generateContent";
+    headers = {
+      "Content-Type": "application/json; charset=UTF-8",
+      "x-goog-api-key": aiConfig.geminiKey,
+    };
+    const generationConfig = {
+      responseMimeType: "application/json",
+      responseSchema: {
+        type: "OBJECT",
+        properties: { t: { type: "ARRAY", items: { type: "STRING" } } },
+        required: ["t"],
+      },
+    };
+    if (/^gemini-(?:helium|4|3)/i.test(provider.model)) {
+      generationConfig.thinkingConfig = { thinkingLevel: "MINIMAL" };
+    }
+    payload = {
+      systemInstruction: { parts: [{ text: prompts.systemPrompt }] },
+      contents: [{ role: "user", parts: [{ text: prompts.userPrompt }] }],
+      generationConfig,
+    };
+  } else if (provider.type === "openrouter") {
+    url = "https://openrouter.ai/api/v1/chat/completions";
+    headers = {
+      "Content-Type": "application/json; charset=UTF-8",
+      Authorization: "Bearer " + aiConfig.openrouterKey,
+      "HTTP-Referer": "https://github.com/libertydragonn/spotify-modules",
+      "X-Title": "spotify-lyrics",
+    };
+    payload = {
+      model: provider.model,
+      messages: [
+        { role: "system", content: prompts.systemPrompt },
+        { role: "user", content: prompts.userPrompt },
+      ],
+      max_tokens: 4096,
+    };
+  } else if (provider.type === "cloudflare") {
+    url =
+      "https://api.cloudflare.com/client/v4/accounts/" +
+      encodeURIComponent(aiConfig.cfAccountId) +
+      "/ai/v1/chat/completions";
+    headers = {
+      "Content-Type": "application/json; charset=UTF-8",
+      Authorization: "Bearer " + aiConfig.cfToken,
+    };
+    payload = {
+      model: provider.model,
+      messages: [
+        { role: "system", content: prompts.systemPrompt },
+        { role: "user", content: prompts.userPrompt },
+      ],
+      max_tokens: 4096,
+      options: { rejectIfBusy: true },
+    };
+  } else {
+    throw makeControlError("unknown AI provider", true);
+  }
+
+  const resp = await sendHttpRequest("POST", url, headers, JSON.stringify(payload), reqTimeoutMs, null);
+  if (resp.status !== 200) {
+    const err = new Error("HTTP " + resp.status);
+    err.status = resp.status;
+    throw err;
+  }
+  const rawBody = String(resp.body || "");
+  const text =
+    provider.type === "gemini"
+      ? extractGeminiText(rawBody)
+      : extractOpenAiText(rawBody, provider.type);
+  const batchMap = new Map();
+  parseAiTranslationArray(text, chunk, batchMap);
+  return batchMap;
+}
+
+async function translateLinesWithAi(uniqueLines, sourceLang, targetLang, aiConfig, aiProviders, aiDeadline) {
+  const now = Date.now();
+  const aiCacheKey = hashCacheKey(
+    "ai\0" + googleSourceLang(sourceLang) + "\0" + canonicalLang(targetLang) + "\0" + uniqueLines.join("\n"),
+  );
+  const cachedMap = readLyricsCache(aiCacheKey, uniqueLines, now);
+  if (cachedMap) {
+    return { transMap: cachedMap, providerName: "cache(ai)", batchCount: 0 };
+  }
+
+  const aiState = loadAiState(now);
+  const chunks = buildAiChunks(uniqueLines);
+  const failures = [];
+
+  for (let i = 0; i < aiProviders.length; i++) {
+    const provider = aiProviders[i];
+    const exp = aiState.cooldowns[provider.name];
+    if (typeof exp === "number" && exp > Date.now()) {
+      failures.push(provider.name + ": cooldown");
+      continue;
+    }
+    if (aiDeadline - Date.now() < MIN_REMAINING_MS) {
+      failures.push("AI budget exceeded");
+      break;
+    }
+    const providerMap = new Map();
+    try {
+      for (let c = 0; c < chunks.length; c++) {
+        const chunkMap = await runAiChunk(provider, chunks[c], sourceLang, targetLang, aiConfig, aiDeadline);
+        mergeMap(chunkMap, providerMap);
+      }
+      delete aiState.cooldowns[provider.name];
+      saveAiState(aiState);
+      let complete = true;
+      let changed = false;
+      for (let k = 0; k < uniqueLines.length; k++) {
+        if (!providerMap.has(uniqueLines[k])) {
+          complete = false;
+          break;
+        }
+        if (providerMap.get(uniqueLines[k]) !== uniqueLines[k]) changed = true;
+      }
+      if (complete && changed) {
+        writeLyricsCache(aiCacheKey, uniqueLines, providerMap, Date.now());
+      }
+      return { transMap: providerMap, providerName: provider.name, batchCount: chunks.length };
+    } catch (e) {
+      const msg = sanitizeLogText(e && e.message ? e.message : String(e), aiConfig);
+      failures.push(provider.name + ": " + msg);
+      if (!e || !e.noCooldown) {
+        const status = e && e.status;
+        const cd =
+          status === 401 || status === 403
+            ? AI_AUTH_COOLDOWN_MS
+            : status === 429
+              ? AI_COOLDOWN_MS
+              : AI_ERR_COOLDOWN_MS;
+        aiState.cooldowns[provider.name] = Date.now() + cd;
+      }
+    }
+  }
+
+  saveAiState(aiState);
+  throw new Error(failures.join("; ") || "all AI providers failed");
+}
+
 function buildFirstOccurrenceMap(originalLines, translatedLines) {
   const map = new Map();
   for (let i = 0; i < originalLines.length; i++) {
@@ -1414,6 +1858,8 @@ async function resolveTranslatedLines(
   spotifyLang,
   googleLang,
   mode,
+  aiConfig,
+  aiProviders,
   deadline,
 ) {
   const targetCanonical = canonicalLang(targetLang);
@@ -1479,18 +1925,54 @@ async function resolveTranslatedLines(
           "spotify-lyrics: official " +
             opp.label +
             " conversion failed (" +
-            (e && e.message ? e.message : e) +
+            sanitizeLogText(e && e.message ? e.message : e, aiConfig) +
             "), falling back to source lyrics",
         );
       }
     }
   }
 
-  // Step C: translate original lyrics using explicit sourceLang.
+  // Step C: try configured AI LLM chain first (Gemini -> OpenRouter -> Cloudflare), then free Google Translate.
   const unique = collectUniqueLines(originalLines);
   if (unique.length === 0 || !canTranslateAny(unique)) {
     return { skip: true, reason: "no translatable lines" };
   }
+
+  if (Array.isArray(aiProviders) && aiProviders.length > 0) {
+    const aiDeadline = Math.max(Date.now(), deadline - AI_GOOGLE_RESERVE_MS);
+    try {
+      const aiTranslated = await translateLinesWithAi(
+        unique,
+        sourceLang,
+        targetLang,
+        aiConfig,
+        aiProviders,
+        aiDeadline,
+      );
+      const aiLines = originalLines.map(function (w) {
+        const key = String(w || "").trim();
+        const cand = aiTranslated.transMap.has(key) ? aiTranslated.transMap.get(key) : w;
+        return cleanTranslatedLine(w, cand);
+      });
+      if (hasLineChanges(originalLines, aiLines)) {
+        return {
+          translatedLines: aiLines,
+          transMap: buildFirstOccurrenceMap(originalLines, aiLines),
+          providerName: aiTranslated.providerName,
+          batchCount: aiTranslated.batchCount,
+          sourceNote: "",
+        };
+      }
+      console.log("spotify-lyrics: AI fallback to Google Translate (unchanged output)");
+    } catch (e) {
+      console.log(
+        "spotify-lyrics: AI fallback to Google Translate (" +
+          sanitizeLogText(e && e.message ? e.message : e, aiConfig) +
+          ")",
+      );
+    }
+  }
+
   const translated = await translateLines(unique, sourceLang, googleLang, deadline);
   const translatedLines = originalLines.map(function (w) {
     const key = String(w || "").trim();
@@ -1554,9 +2036,10 @@ function applyJsonBilingualLines(lineObjs, transMap, wasSyllableSynced) {
   }
 }
 
+let lastAiConfig = null;
+
 async function main() {
   const started = Date.now();
-  const deadline = started + MAX_TOTAL_MS;
   const status = $response.status !== undefined ? $response.status : $response.statusCode;
   if (status !== 200) {
     console.log("spotify-lyrics: status " + status + ", pass-through");
@@ -1567,6 +2050,10 @@ async function main() {
   const rawBody = isQuanX ? $response.bodyBytes : $response.body;
   const targetLang = resolveTargetLang();
   const mode = resolveMode();
+  const aiConfig = resolveAiConfig();
+  lastAiConfig = aiConfig;
+  const aiProviders = buildAiProviders(aiConfig);
+  const deadline = started + (aiProviders.length > 0 ? AI_TOTAL_MS : MAX_TOTAL_MS);
   const spotifyLang = spotifyLanguageCode(targetLang);
   const googleLang = googleLanguageCode(targetLang);
 
@@ -1631,6 +2118,8 @@ async function main() {
       spotifyLang,
       googleLang,
       mode,
+      aiConfig,
+      aiProviders,
       deadline,
     );
     if (resolved.skip) {
@@ -1725,6 +2214,8 @@ async function main() {
     spotifyLang,
     googleLang,
     mode,
+    aiConfig,
+    aiProviders,
     deadline,
   );
   if (resolved.skip) {
@@ -1765,7 +2256,7 @@ const SCRIPT_STARTED = Date.now();
 main().catch(function (e) {
   console.log(
     "spotify-lyrics: error " +
-      (e && e.message ? e.message : e) +
+      sanitizeLogText(e && e.message ? e.message : e, lastAiConfig) +
       " (" +
       (Date.now() - SCRIPT_STARTED) +
       "ms), pass-through",

@@ -176,6 +176,12 @@ function extractQuery(req) {
 }
 
 function providerOf(url) {
+  if (url.includes("generativelanguage.googleapis.com")) {
+    const m = /\/models\/([^:]+):generateContent/.exec(url);
+    return "gemini:" + (m ? decodeURIComponent(m[1]) : "unknown");
+  }
+  if (url.includes("openrouter.ai")) return "openrouter";
+  if (url.includes("api.cloudflare.com")) return "cloudflare";
   if (url.includes("clients5.google.com")) return "dict-chrome-ex";
   if (url.includes("client=at")) return "android-at";
   if (url.includes("client=it")) return "ios-it";
@@ -1489,6 +1495,335 @@ async function runTests() {
     const badJson = await runScript({ body: enBody, translateHandler: () => ({ status: 200, body: "{bad json" }) });
     assert.strictEqual(badJson.requests.length, 4);
     assert.deepStrictEqual({ ...badJson.result }, {});
+  });
+
+  await test("Gemini primary (gemini-helium) uses header key, MINIMAL thinking, skips thought parts, isolates AI cache from MT cache", async () => {
+    const store = {};
+    const geminiKey = "AIzaTESTSECRETKEY12345";
+    const song = makeColorLyrics({
+      language: "en",
+      lines: [
+        makeLine(0, "I'll be your father figure"),
+        makeLine(100, "I protect the family"),
+      ],
+    });
+
+    // Seed Google Translate (mt) cache first and verify adding geminiKey bypasses it
+    const mtFirst = await runScript({ store, body: song });
+    assert.strictEqual(mtFirst.requests.length, 1);
+    assert.strictEqual(mtFirst.requests[0].provider, "android-at");
+
+    const aiRes = await runScript({
+      store,
+      body: song,
+      argument: { geminiKey },
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "gemini:gemini-helium");
+        assert.strictEqual(req.method, "POST");
+        assert.strictEqual(req["auto-cookie"], false);
+        assert.ok(!req.url.includes(geminiKey), "API key must never be in URL");
+        assert.strictEqual(req.headers["x-goog-api-key"], geminiKey);
+        const bodyObj = JSON.parse(req.body);
+        assert.strictEqual(bodyObj.generationConfig.responseMimeType, "application/json");
+        assert.ok(bodyObj.generationConfig.responseSchema);
+        assert.strictEqual(bodyObj.generationConfig.thinkingConfig.thinkingLevel, "MINIMAL");
+        assert.strictEqual(bodyObj.generationConfig.thinkingBudget, undefined);
+        assert.strictEqual(bodyObj.generationConfig.temperature, undefined);
+        assert.strictEqual(bodyObj.generationConfig.topP, undefined);
+        assert.strictEqual(bodyObj.generationConfig.topK, undefined);
+        return {
+          status: 200,
+          body: JSON.stringify({
+            candidates: [
+              {
+                finishReason: "STOP",
+                content: {
+                  parts: [
+                    { thought: true, text: '{"t":["ignored thought"]}' },
+                    { text: JSON.stringify({ t: ["我會當你的靠山", "我罩著整個家族"] }) },
+                  ],
+                },
+              },
+            ],
+          }),
+        };
+      },
+    });
+    assert.strictEqual(aiRes.requests.length, 1);
+    assert.deepStrictEqual(
+      decodeColorLyrics(Buffer.from(aiRes.result.body)).lines.map((l) => l.words),
+      ["I'll be your father figure\n我會當你的靠山", "I protect the family\n我罩著整個家族"],
+    );
+    assert.ok(aiRes.logs.some((l) => /via gemini:gemini-helium \(1 batch\(es\)/.test(l)), aiRes.logs.join("\n"));
+    assert.ok(aiRes.logs.every((l) => !l.includes(geminiKey)));
+    assert.ok(!JSON.stringify(store).includes(geminiKey));
+
+    // Second AI run hits AI cache with 0 HTTP requests
+    const aiCached = await runScript({ store, body: song, argument: { geminiKey } });
+    assert.strictEqual(aiCached.requests.length, 0);
+    assert.deepStrictEqual(
+      decodeColorLyrics(Buffer.from(aiCached.result.body)).lines.map((l) => l.words),
+      ["I'll be your father figure\n我會當你的靠山", "I protect the family\n我罩著整個家族"],
+    );
+    assert.ok(aiCached.logs.some((l) => /via cache\(ai\) \(0 batch\(es\)/.test(l)), aiCached.logs.join("\n"));
+  });
+
+  await test("AI fallback chain obeys strict order (helium -> 3.5-flash-lite -> openrouter -> cloudflare) and persists cooldowns", async () => {
+    const store = {};
+    const geminiKey = "AIzaCHAINKEY999";
+    const openrouterKey = "sk-or-v1-TESTORKEY888";
+    const cfAccountId = "0123456789abcdef0123456789abcdef";
+    const cfToken = "cfut_TESTTOKEN777";
+    const arg = { geminiKey, openrouterKey, cfAccountId, cfToken };
+    const song1 = makeColorLyrics({ language: "en", lines: [makeLine(0, "Step into my office")] });
+
+    const r1 = await runScript({
+      store,
+      body: song1,
+      argument: arg,
+      translateHandler: (req) => {
+        if (req.provider === "gemini:gemini-helium" || req.provider === "gemini:gemini-3.5-flash-lite") {
+          return { status: 429, body: JSON.stringify({ error: { message: "quota" } }) };
+        }
+        if (req.provider === "openrouter") {
+          assert.strictEqual(req.headers.Authorization, "Bearer " + openrouterKey);
+          const bodyObj = JSON.parse(req.body);
+          assert.strictEqual(bodyObj.model, "openrouter/free");
+          return { status: 429, body: JSON.stringify({ error: { message: "rate limited" } }) };
+        }
+        assert.strictEqual(req.provider, "cloudflare");
+        assert.ok(req.url.includes("/accounts/" + cfAccountId + "/ai/v1/chat/completions"));
+        assert.strictEqual(req.headers.Authorization, "Bearer " + cfToken);
+        const cfBody = JSON.parse(req.body);
+        assert.strictEqual(cfBody.model, "@cf/meta/llama-3.3-70b-instruct-fp8-fast");
+        assert.deepStrictEqual(cfBody.options, { rejectIfBusy: true });
+        return {
+          status: 200,
+          body: JSON.stringify({
+            choices: [{ message: { content: '{"t":["進我辦公室談"]}' } }],
+          }),
+        };
+      },
+    });
+    assert.deepStrictEqual(
+      r1.requests.map((r) => r.provider),
+      ["gemini:gemini-helium", "gemini:gemini-3.5-flash-lite", "openrouter", "cloudflare"],
+    );
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(r1.result.body)).lines[0].words,
+      "Step into my office\n進我辦公室談",
+    );
+    const savedState = JSON.parse(store.spotify_lyrics_ai_state_v1);
+    assert.ok(savedState.cooldowns["gemini:gemini-helium"] > Date.now());
+    assert.ok(savedState.cooldowns["gemini:gemini-3.5-flash-lite"] > Date.now());
+    assert.ok(savedState.cooldowns["openrouter:openrouter/free"] > Date.now());
+    assert.strictEqual(savedState.cooldowns["cloudflare:@cf/meta/llama-3.3-70b-instruct-fp8-fast"], undefined);
+
+    // Second song skips cooled-down Gemini & OpenRouter straight to Cloudflare
+    const song2 = makeColorLyrics({ language: "en", lines: [makeLine(0, "Pure profit")] });
+    const r2 = await runScript({
+      store,
+      body: song2,
+      argument: arg,
+      translateHandler: (req) => ({
+        status: 200,
+        body: JSON.stringify({ choices: [{ message: { content: '{"t":["純粹生意"]}' } }] }),
+      }),
+    });
+    assert.deepStrictEqual(r2.requests.map((r) => r.provider), ["cloudflare"]);
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(r2.result.body)).lines[0].words,
+      "Pure profit\n純粹生意",
+    );
+  });
+
+  await test("falls back seamlessly to free Google Translate when all AI providers fail without poisoning AI cache", async () => {
+    const store = {};
+    const arg = {
+      geminiKey: "AIzaFAIL1",
+      openrouterKey: "sk-or-FAIL2",
+      cfAccountId: "abcdef0123456789abcdef0123456789",
+      cfToken: "cf_FAIL3",
+    };
+    const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "Fallback line")] });
+    const res = await runScript({
+      store,
+      body: song,
+      argument: arg,
+      translateHandler: (req, q) => {
+        if (req.provider === "android-at") {
+          return { status: 200, body: defaultGoogleBody(req.provider, q, () => "備援翻譯") };
+        }
+        return { status: 500, body: JSON.stringify({ error: { message: "down" } }) };
+      },
+    });
+    assert.deepStrictEqual(
+      res.requests.map((r) => r.provider),
+      ["gemini:gemini-helium", "gemini:gemini-3.5-flash-lite", "openrouter", "cloudflare", "android-at"],
+    );
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(res.result.body)).lines[0].words,
+      "Fallback line\n備援翻譯",
+    );
+    assert.ok(res.logs.some((l) => /AI fallback to Google Translate/.test(l)));
+
+    // Only Google (mt) cache should exist; AI cache must NOT be poisoned with Google's translation
+    const cacheObj = JSON.parse(store.spotify_lyrics_cache_v1);
+    assert.strictEqual(Object.keys(cacheObj).length, 1);
+  });
+
+  await test("parses <think> and fenced JSON from OpenRouter, and handles Gemini RECITATION/mismatch without cooldown", async () => {
+    const store = {};
+    const arg = { geminiKey: "AIzaREC1", openrouterKey: "sk-or-THINK2" };
+    const song = makeColorLyrics({
+      language: "en",
+      lines: [makeLine(0, "Line one"), makeLine(10, "Line two")],
+    });
+
+    const r1 = await runScript({
+      store,
+      body: song,
+      argument: arg,
+      translateHandler: (req) => {
+        if (req.provider === "gemini:gemini-helium") {
+          return {
+            status: 200,
+            body: JSON.stringify({
+              candidates: [{ finishReason: "RECITATION", content: { parts: [{ text: '{"t":["a","b"]}' }] } }],
+            }),
+          };
+        }
+        if (req.provider === "gemini:gemini-3.5-flash-lite") {
+          return {
+            status: 200,
+            body: JSON.stringify({
+              candidates: [{ finishReason: "STOP", content: { parts: [{ text: '{"t":["only one"]}' }] } }],
+            }),
+          };
+        }
+        return {
+          status: 200,
+          body: JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: '<think>reasoning trace</think>\n```json\n{"t":["第一句","第二句"]}\n```',
+                },
+              },
+            ],
+          }),
+        };
+      },
+    });
+    assert.deepStrictEqual(
+      r1.requests.map((r) => r.provider),
+      ["gemini:gemini-helium", "gemini:gemini-3.5-flash-lite", "openrouter"],
+    );
+    assert.deepStrictEqual(
+      decodeColorLyrics(Buffer.from(r1.result.body)).lines.map((l) => l.words),
+      ["Line one\n第一句", "Line two\n第二句"],
+    );
+    const saved = JSON.parse(store.spotify_lyrics_ai_state_v1);
+    assert.strictEqual(saved.cooldowns["gemini:gemini-helium"], undefined);
+    assert.strictEqual(saved.cooldowns["gemini:gemini-3.5-flash-lite"], undefined);
+  });
+
+  await test("ignores placeholders/incomplete CF config, reads QuanX $prefs, honors model overrides, and redacts secrets in logs", async () => {
+    const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "Check secrets")] });
+
+    // Placeholders, incomplete CF (missing token), invalid non-hex accountId -> pure Google Translate
+    const rIgnored = await runScript({
+      body: song,
+      argument: "lang=zh-TW&mode=bilingual&geminiKey={{{geminiKey}}}&openrouterKey=&cfAccountId=not-hex-id&cfToken=tok",
+    });
+    assert.deepStrictEqual(rIgnored.requests.map((r) => rIgnored.requests.length ? r.provider : ""), ["android-at"]);
+
+    // Incomplete CF (valid hex id without token) -> skipped
+    const rCfPartial = await runScript({
+      body: song,
+      argument: { cfAccountId: "0123456789abcdef0123456789abcdef", cfToken: "" },
+    });
+    assert.deepStrictEqual(rCfPartial.requests.map((r) => r.provider), ["android-at"]);
+
+    // QuanX $prefs lookup + custom model override + secret redaction when error echoes key
+    const secretKey = "AIzaTOPSECRET_QX_KEY_42";
+    const orSecret = "sk-or-TOPSECRET_QX_OR_42";
+    const cfId = "fedcba9876543210fedcba9876543210";
+    const cfSecret = "cfut_TOPSECRET_QX_42";
+    const qxStore = {
+      spotify_lyrics_gemini_key: secretKey,
+      spotify_lyrics_gemini_model: "gemini-3.5-flash-lite",
+      spotify_lyrics_openrouter_key: orSecret,
+      spotify_lyrics_openrouter_model: "meta-llama/llama-4-scout:free",
+      spotify_lyrics_cf_account_id: cfId,
+      spotify_lyrics_cf_token: cfSecret,
+      spotify_lyrics_cf_model: "@cf/zai-org/glm-4.7-flash",
+    };
+    const rQx = await runScript({
+      quanX: true,
+      store: qxStore,
+      body: song,
+      translateHandler: (req) => {
+        if (req.provider === "gemini:gemini-3.5-flash-lite") {
+          return new Error("upstream echoed " + secretKey);
+        }
+        if (req.provider === "openrouter") {
+          assert.strictEqual(JSON.parse(req.body).model, "meta-llama/llama-4-scout:free");
+          return new Error("bad key " + orSecret);
+        }
+        if (req.provider === "cloudflare") {
+          assert.strictEqual(JSON.parse(req.body).model, "@cf/zai-org/glm-4.7-flash");
+          return new Error("cf fail " + cfId + " " + cfSecret);
+        }
+        return { status: 200, body: defaultGoogleBody(req.provider, "Check secrets", () => "已保護") };
+      },
+    });
+    assert.deepStrictEqual(
+      rQx.requests.map((r) => r.provider),
+      ["gemini:gemini-3.5-flash-lite", "gemini:gemini-helium", "openrouter", "cloudflare", "android-at"],
+    );
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(rQx.result.bodyBytes)).lines[0].words,
+      "Check secrets\n已保護",
+    );
+    const allLogs = rQx.logs.join("\n");
+    assert.ok(allLogs.includes("[redacted]"), allLogs);
+    assert.ok(!allLogs.includes(secretKey), allLogs);
+    assert.ok(!allLogs.includes(orSecret), allLogs);
+    assert.ok(!allLogs.includes(cfId), allLogs);
+    assert.ok(!allLogs.includes(cfSecret), allLogs);
+  });
+
+  await test("official zh-Hant and zh-Hans alternatives bypass AI quota", async () => {
+    const aiArg = {
+      geminiKey: "AIzaUNUSED",
+      openrouterKey: "sk-or-UNUSED",
+    };
+    const withHant = makeColorLyrics({
+      language: "en",
+      lines: [makeLine(0, "Hello")],
+      alternatives: [makeAlternative("zh-Hant", ["你好"])],
+    });
+    const rHant = await runScript({ body: withHant, argument: aiArg });
+    assert.strictEqual(rHant.requests.length, 0);
+    assert.strictEqual(decodeColorLyrics(Buffer.from(rHant.result.body)).lines[0].words, "Hello\n你好");
+
+    const withHans = makeColorLyrics({
+      language: "en",
+      lines: [makeLine(0, "Hello")],
+      alternatives: [makeAlternative("zh-Hans", ["你好"])],
+    });
+    const rHans = await runScript({
+      body: withHans,
+      argument: aiArg,
+      translateHandler: (req, q) => {
+        assert.strictEqual(req.provider, "android-at");
+        assert.ok(req.url.includes("sl=zh-CN"));
+        return { status: 200, body: defaultGoogleBody(req.provider, q, () => "你好") };
+      },
+    });
+    assert.deepStrictEqual(rHans.requests.map((r) => r.provider), ["android-at"]);
+    assert.strictEqual(decodeColorLyrics(Buffer.from(rHans.result.body)).lines[0].words, "Hello\n你好");
   });
 
   console.log(passed + " tests passed");
