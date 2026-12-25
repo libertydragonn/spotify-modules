@@ -1582,7 +1582,11 @@ async function runTests() {
       body: song1,
       argument: arg,
       translateHandler: (req) => {
-        if (req.provider === "gemini:gemini-helium" || req.provider === "gemini:gemini-3.5-flash-lite") {
+        if (
+          req.provider === "gemini:gemini-helium" ||
+          req.provider === "gemini:gemini-3.5-flash-lite" ||
+          req.provider === "gemini:gemini-3.1-flash-lite"
+        ) {
           return { status: 429, body: JSON.stringify({ error: { message: "quota" } }) };
         }
         if (req.provider === "openrouter") {
@@ -1607,7 +1611,13 @@ async function runTests() {
     });
     assert.deepStrictEqual(
       r1.requests.map((r) => r.provider),
-      ["gemini:gemini-helium", "gemini:gemini-3.5-flash-lite", "openrouter", "cloudflare"],
+      [
+        "gemini:gemini-helium",
+        "gemini:gemini-3.5-flash-lite",
+        "gemini:gemini-3.1-flash-lite",
+        "openrouter",
+        "cloudflare",
+      ],
     );
     assert.strictEqual(
       decodeColorLyrics(Buffer.from(r1.result.body)).lines[0].words,
@@ -1616,6 +1626,7 @@ async function runTests() {
     const savedState = JSON.parse(store.spotify_lyrics_ai_state_v1);
     assert.ok(savedState.cooldowns["gemini:gemini-helium"] > Date.now());
     assert.ok(savedState.cooldowns["gemini:gemini-3.5-flash-lite"] > Date.now());
+    assert.ok(savedState.cooldowns["gemini:gemini-3.1-flash-lite"] > Date.now());
     assert.ok(savedState.cooldowns["openrouter:openrouter/free"] > Date.now());
     assert.strictEqual(savedState.cooldowns["cloudflare:@cf/meta/llama-3.3-70b-instruct-fp8-fast"], undefined);
 
@@ -1659,7 +1670,14 @@ async function runTests() {
     });
     assert.deepStrictEqual(
       res.requests.map((r) => r.provider),
-      ["gemini:gemini-helium", "gemini:gemini-3.5-flash-lite", "openrouter", "cloudflare", "android-at"],
+      [
+        "gemini:gemini-helium",
+        "gemini:gemini-3.5-flash-lite",
+        "gemini:gemini-3.1-flash-lite",
+        "openrouter",
+        "cloudflare",
+        "android-at",
+      ],
     );
     assert.strictEqual(
       decodeColorLyrics(Buffer.from(res.result.body)).lines[0].words,
@@ -1701,6 +1719,14 @@ async function runTests() {
             }),
           };
         }
+        if (req.provider === "gemini:gemini-3.1-flash-lite") {
+          return {
+            status: 200,
+            body: JSON.stringify({
+              candidates: [{ finishReason: "STOP", content: { parts: [{ text: "not valid json" }] } }],
+            }),
+          };
+        }
         return {
           status: 200,
           body: JSON.stringify({
@@ -1717,7 +1743,7 @@ async function runTests() {
     });
     assert.deepStrictEqual(
       r1.requests.map((r) => r.provider),
-      ["gemini:gemini-helium", "gemini:gemini-3.5-flash-lite", "openrouter"],
+      ["gemini:gemini-helium", "gemini:gemini-3.5-flash-lite", "gemini:gemini-3.1-flash-lite", "openrouter"],
     );
     assert.deepStrictEqual(
       decodeColorLyrics(Buffer.from(r1.result.body)).lines.map((l) => l.words),
@@ -1726,6 +1752,7 @@ async function runTests() {
     const saved = JSON.parse(store.spotify_lyrics_ai_state_v1);
     assert.strictEqual(saved.cooldowns["gemini:gemini-helium"], undefined);
     assert.strictEqual(saved.cooldowns["gemini:gemini-3.5-flash-lite"], undefined);
+    assert.strictEqual(saved.cooldowns["gemini:gemini-3.1-flash-lite"], undefined);
   });
 
   await test("ignores placeholders/incomplete CF config, reads QuanX $prefs, honors model overrides, and redacts secrets in logs", async () => {
@@ -1780,7 +1807,14 @@ async function runTests() {
     });
     assert.deepStrictEqual(
       rQx.requests.map((r) => r.provider),
-      ["gemini:gemini-3.5-flash-lite", "gemini:gemini-helium", "openrouter", "cloudflare", "android-at"],
+      [
+        "gemini:gemini-3.5-flash-lite",
+        "gemini:gemini-helium",
+        "gemini:gemini-3.1-flash-lite",
+        "openrouter",
+        "cloudflare",
+        "android-at",
+      ],
     );
     assert.strictEqual(
       decodeColorLyrics(Buffer.from(rQx.result.bodyBytes)).lines[0].words,
@@ -1845,7 +1879,7 @@ async function runTests() {
     });
     assert.deepStrictEqual(rQuoted.requests.map((r) => r.provider), ["gemini:gemini-helium"]);
     assert.ok(
-      rQuoted.logs.some((l) => l.includes("ai=[gemini:gemini-helium,gemini:gemini-3.5-flash-lite]")),
+      rQuoted.logs.some((l) => l.includes("ai=[gemini:gemini-helium,gemini:gemini-3.5-flash-lite,gemini:gemini-3.1-flash-lite]")),
       rQuoted.logs.join("\n"),
     );
     assert.ok(rQuoted.logs.every((l) => !l.includes(geminiKey)), rQuoted.logs.join("\n"));
@@ -1925,6 +1959,12 @@ async function runTests() {
             body: JSON.stringify({ error: { message: "API key invalid" } }),
           };
         }
+        if (req.provider === "gemini:gemini-3.1-flash-lite") {
+          return {
+            status: 429,
+            body: JSON.stringify({ error: { message: "rate limit exceeded" } }),
+          };
+        }
         if (req.provider === "cloudflare") {
           return {
             status: 429,
@@ -1937,7 +1977,13 @@ async function runTests() {
     });
     assert.deepStrictEqual(
       res.requests.map((r) => r.provider),
-      ["gemini:gemini-helium", "gemini:gemini-3.5-flash-lite", "cloudflare", "android-at"],
+      [
+        "gemini:gemini-helium",
+        "gemini:gemini-3.5-flash-lite",
+        "gemini:gemini-3.1-flash-lite",
+        "cloudflare",
+        "android-at",
+      ],
     );
     assert.strictEqual(
       decodeColorLyrics(Buffer.from(res.result.body)).lines[0].words,
@@ -1952,7 +1998,160 @@ async function runTests() {
     const saved = JSON.parse(store.spotify_lyrics_ai_state_v1);
     assert.ok(saved.cooldowns["gemini:gemini-helium"] > Date.now());
     assert.ok(saved.cooldowns["gemini:gemini-3.5-flash-lite"] > Date.now());
+    assert.ok(saved.cooldowns["gemini:gemini-3.1-flash-lite"] > Date.now());
     assert.ok(saved.cooldowns["cloudflare:@cf/meta/llama-3.3-70b-instruct-fp8-fast"] > Date.now());
+  });
+
+  await test("showModel badge marks first translated line only, tracks cache provenance, and works in JSON mode", async () => {
+    const store = {};
+    const songProto = makeColorLyrics({
+      language: "en",
+      lines: [makeLine(0, "Hello"), makeLine(1000, "Hello")],
+      extraLyrics: [ld(17, makeLine(0, "Hello"))],
+    });
+    const rLive = await runScript({
+      store,
+      body: songProto,
+      argument: "lang=zh-TW&mode=bilingual&showModel=true&geminiKey=AIzaBADGE1",
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "gemini:gemini-helium");
+        return {
+          status: 200,
+          body: JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify({ t: ["你好"] }) }] } }],
+          }),
+        };
+      },
+    });
+    const decodedLive = decodeColorLyrics(Buffer.from(rLive.result.body));
+    assert.deepStrictEqual(
+      decodedLive.lines.map((l) => l.words),
+      ["Hello\n你好  〔Gemini Helium〕", "Hello\n你好"],
+    );
+    assert.deepStrictEqual(decodedLive.previewLines.map((l) => l.words), ["Hello\n你好"]);
+
+    // Cache hit retains provenance with ·快取
+    const rCached = await runScript({
+      store,
+      body: songProto,
+      argument: "lang=zh-TW&mode=bilingual&showModel=true&geminiKey=AIzaBADGE1",
+    });
+    assert.strictEqual(rCached.requests.length, 0);
+    const decodedCached = decodeColorLyrics(Buffer.from(rCached.result.body));
+    assert.deepStrictEqual(
+      decodedCached.lines.map((l) => l.words),
+      ["Hello\n你好  〔Gemini Helium·快取〕", "Hello\n你好"],
+    );
+
+    // showModel=false omits badge cleanly
+    const rHidden = await runScript({
+      store,
+      body: songProto,
+      argument: "lang=zh-TW&mode=bilingual&showModel=false&geminiKey=AIzaBADGE1",
+    });
+    assert.strictEqual(rHidden.requests.length, 0);
+    assert.deepStrictEqual(
+      decodeColorLyrics(Buffer.from(rHidden.result.body)).lines.map((l) => l.words),
+      ["Hello\n你好", "Hello\n你好"],
+    );
+
+    // JSON bilingual with Cloudflare badge on first line only
+    const jsonSong = JSON.stringify({
+      lyrics: {
+        syncType: "LINE_SYNCED",
+        language: "en",
+        lines: [{ words: "First line" }, { words: "First line" }],
+        previewLines: [{ words: "First line" }],
+      },
+    });
+    const rJson = await runScript({
+      headers: { "content-type": "application/json" },
+      body: jsonSong,
+      argument: {
+        showModel: "true",
+        cfAccountId: "0123456789abcdef0123456789abcdef",
+        cfToken: "cf_BADGE",
+      },
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "cloudflare");
+        return {
+          status: 200,
+          body: JSON.stringify({ choices: [{ message: { content: '{"t":["第一句"]}' } }] }),
+        };
+      },
+    });
+    const outJson = JSON.parse(rJson.result.body);
+    assert.strictEqual(outJson.lyrics.lines[0].words, "First line\n第一句  〔Cloudflare Llama 3.3〕");
+    assert.strictEqual(outJson.lyrics.lines[1].words, "First line\n第一句");
+    assert.strictEqual(outJson.lyrics.previewLines[0].words, "First line\n第一句");
+  });
+
+  await test("daily-quota 429 triggers 60m cooldown and yields through helium -> 3.5-flash-lite -> 3.1-flash-lite", async () => {
+    const store = {};
+    const arg = { showModel: "true", geminiKey: "AIzaDAILY1" };
+    const song1 = makeColorLyrics({ language: "en", lines: [makeLine(0, "One more song")] });
+    const r1 = await runScript({
+      store,
+      body: song1,
+      argument: arg,
+      translateHandler: (req) => {
+        if (req.provider === "gemini:gemini-helium") {
+          return {
+            status: 429,
+            body: JSON.stringify({
+              error: { message: "Quota exceeded for GenerateRequestsPerDayPerProjectPerModel-FreeTier" },
+            }),
+          };
+        }
+        if (req.provider === "gemini:gemini-3.5-flash-lite") {
+          return {
+            status: 429,
+            body: JSON.stringify({ error: { message: "daily limit reached" } }),
+          };
+        }
+        assert.strictEqual(req.provider, "gemini:gemini-3.1-flash-lite");
+        return {
+          status: 200,
+          body: JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify({ t: ["再來一首歌"] }) }] } }],
+          }),
+        };
+      },
+    });
+    assert.deepStrictEqual(
+      r1.requests.map((r) => r.provider),
+      ["gemini:gemini-helium", "gemini:gemini-3.5-flash-lite", "gemini:gemini-3.1-flash-lite"],
+    );
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(r1.result.body)).lines[0].words,
+      "One more song\n再來一首歌  〔Gemini 3.1 Flash-Lite〕",
+    );
+    const saved = JSON.parse(store.spotify_lyrics_ai_state_v1);
+    const minExpected = Date.now() + 30 * 60 * 1000;
+    assert.ok(saved.cooldowns["gemini:gemini-helium"] > minExpected);
+    assert.ok(saved.cooldowns["gemini:gemini-3.5-flash-lite"] > minExpected);
+    assert.strictEqual(saved.cooldowns["gemini:gemini-3.1-flash-lite"], undefined);
+
+    const song2 = makeColorLyrics({ language: "en", lines: [makeLine(0, "Next track")] });
+    const r2 = await runScript({
+      store,
+      body: song2,
+      argument: arg,
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "gemini:gemini-3.1-flash-lite");
+        return {
+          status: 200,
+          body: JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify({ t: ["下一首歌"] }) }] } }],
+          }),
+        };
+      },
+    });
+    assert.deepStrictEqual(r2.requests.map((r) => r.provider), ["gemini:gemini-3.1-flash-lite"]);
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(r2.result.body)).lines[0].words,
+      "Next track\n下一首歌  〔Gemini 3.1 Flash-Lite〕",
+    );
   });
 
   console.log(passed + " tests passed");

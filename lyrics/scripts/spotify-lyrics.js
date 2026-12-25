@@ -10,10 +10,12 @@
  *   and translation_languages (field 19).
  * - Optional BYOK AI LLM translation chain (strict priority order, falls back seamlessly to free
  *   Google Translate whenever unconfigured, rate-limited, blocked, invalid, or timed out):
- *     1. Google Gemini (geminiKey): gemini-helium -> gemini-3.5-flash-lite (minimal thinking)
+ *     1. Google Gemini (geminiKey): gemini-helium -> gemini-3.5-flash-lite -> gemini-3.1-flash-lite (minimal thinking)
  *     2. OpenRouter free (openrouterKey): openrouter/free
  *     3. Cloudflare Workers AI free (cfAccountId + cfToken): @cf/meta/llama-3.3-70b-instruct-fp8-fast
  *     4. Free Google Translate fallback: android-at POST -> ios-it -> dict-chrome-ex -> gtx
+ * - Optional showModel flag appends a compact model badge (e.g. 〔Gemini Helium〕) to the first
+ *   translated lyric line only (no duplication on repeated lines or preview_lines).
  * - Multi-endpoint Google Translate fallback chain preferring full-song context first
  *   (single-shot POST on android-at; compact parallel GET batches otherwise), explicit sl=<sourceLang>
  *   (smart Latin fallback for ja/ko), official alternatives reuse (embed official zh-Hant directly
@@ -54,12 +56,13 @@
 
 const DEFAULT_LANG = "zh-TW";
 const DEFAULT_MODE = "bilingual";
+const DEFAULT_SHOW_MODEL = false;
 const LANG_RE = /^[a-z]{2,3}(?:-[A-Za-z]{2,4}){0,2}$/;
 const MAX_TOTAL_MS = 3200;
 const MAX_REQ_MS = 1800;
 const AI_TOTAL_MS = 11500;
 const AI_GOOGLE_RESERVE_MS = 2500;
-const AI_REQ_MS = 6500;
+const AI_REQ_MS = 5000;
 const HEDGE_DELAY_MS = 450;
 const MIN_REMAINING_MS = 250;
 const MAX_PARALLEL_BATCHES = 4;
@@ -67,11 +70,12 @@ const PROVIDER_STORE_KEY = "spotify_lyrics_provider_v1";
 const PROVIDER_COOLDOWN_MS = 5 * 60 * 1000;
 const AI_STATE_STORE_KEY = "spotify_lyrics_ai_state_v1";
 const AI_COOLDOWN_MS = 5 * 60 * 1000;
+const AI_DAILY_COOLDOWN_MS = 60 * 60 * 1000;
 const AI_AUTH_COOLDOWN_MS = 10 * 60 * 1000;
 const AI_ERR_COOLDOWN_MS = 2 * 60 * 1000;
 const AI_MAX_LINES = 120;
 const AI_MAX_CHARS = 6000;
-const DEFAULT_GEMINI_MODELS = ["gemini-helium", "gemini-3.5-flash-lite"];
+const DEFAULT_GEMINI_MODELS = ["gemini-helium", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
 const DEFAULT_OPENROUTER_MODEL = "openrouter/free";
 const DEFAULT_CF_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const GEMINI_MODEL_RE = /^[A-Za-z0-9._-]+$/;
@@ -636,6 +640,15 @@ function resolveMode() {
   return DEFAULT_MODE;
 }
 
+function resolveShowModel() {
+  const fromArg = readRawArgument("showModel");
+  const raw = fromArg ? fromArg : readStore("spotify_lyrics_show_model");
+  const lower = stripOuterQuotes(String(raw || "")).toLowerCase();
+  if (lower === "true" || lower === "1" || lower === "yes" || lower === "on") return true;
+  if (lower === "false" || lower === "0" || lower === "no" || lower === "off" || lower === "none") return false;
+  return DEFAULT_SHOW_MODEL;
+}
+
 function resolveAiConfig() {
   const rawGeminiModel = readConfigSecret("geminiModel", "spotify_lyrics_gemini_model");
   const rawOpenRouterModel = readConfigSecret("openrouterModel", "spotify_lyrics_openrouter_model");
@@ -1091,13 +1104,13 @@ function readLyricsCache(cacheKey, uniqueLines, now) {
       if (typeof entry.lines[i] !== "string") return null;
       map.set(uniqueLines[i], entry.lines[i]);
     }
-    return map;
+    return { transMap: map, by: typeof entry.by === "string" ? entry.by : "" };
   } catch (e) {
     return null;
   }
 }
 
-function writeLyricsCache(cacheKey, uniqueLines, transMap, now) {
+function writeLyricsCache(cacheKey, uniqueLines, transMap, now, providerName) {
   let all = {};
   const raw = readStore(CACHE_STORE_KEY);
   if (raw) {
@@ -1117,7 +1130,11 @@ function writeLyricsCache(cacheKey, uniqueLines, transMap, now) {
   for (let i = 0; i < uniqueLines.length; i++) {
     translated.push(transMap.get(uniqueLines[i]));
   }
-  all[cacheKey] = { at: now, lines: translated };
+  all[cacheKey] = {
+    at: now,
+    lines: translated,
+    by: typeof providerName === "string" ? providerName : "",
+  };
   const kept = Object.keys(all);
   if (kept.length > CACHE_MAX_ENTRIES) {
     kept.sort(function (a, b) {
@@ -1445,9 +1462,9 @@ function mergeMap(src, dst) {
 async function translateLines(uniqueLines, sourceLang, googleLang, deadline) {
   const now = Date.now();
   const cacheKey = hashCacheKey("mt\0" + googleSourceLang(sourceLang) + "\0" + googleLang + "\0" + uniqueLines.join("\n"));
-  const cachedMap = readLyricsCache(cacheKey, uniqueLines, now);
-  if (cachedMap) {
-    return { transMap: cachedMap, providerName: "cache", batchCount: 0 };
+  const cached = readLyricsCache(cacheKey, uniqueLines, now);
+  if (cached) {
+    return { transMap: cached.transMap, providerName: "cache", cachedBy: cached.by, batchCount: 0 };
   }
 
   const state = loadProviderState(now);
@@ -1479,9 +1496,9 @@ async function translateLines(uniqueLines, sourceLang, googleLang, deadline) {
       if (transMap.get(uniqueLines[i]) !== uniqueLines[i]) changed = true;
     }
     if (complete && changed) {
-      writeLyricsCache(cacheKey, uniqueLines, transMap, Date.now());
+      writeLyricsCache(cacheKey, uniqueLines, transMap, Date.now(), providerName);
     }
-    return { transMap, providerName, batchCount };
+    return { transMap, providerName, cachedBy: "", batchCount };
   }
 
   // Cold-start staggered hedge: only when no healthy preferred provider is remembered.
@@ -1879,9 +1896,9 @@ async function translateLinesWithAi(uniqueLines, sourceLang, targetLang, aiConfi
   const aiCacheKey = hashCacheKey(
     "ai\0" + googleSourceLang(sourceLang) + "\0" + canonicalLang(targetLang) + "\0" + uniqueLines.join("\n"),
   );
-  const cachedMap = readLyricsCache(aiCacheKey, uniqueLines, now);
-  if (cachedMap) {
-    return { transMap: cachedMap, providerName: "cache(ai)", batchCount: 0 };
+  const cached = readLyricsCache(aiCacheKey, uniqueLines, now);
+  if (cached) {
+    return { transMap: cached.transMap, providerName: "cache(ai)", cachedBy: cached.by, batchCount: 0 };
   }
 
   const aiState = loadAiState(now);
@@ -1917,20 +1934,23 @@ async function translateLinesWithAi(uniqueLines, sourceLang, targetLang, aiConfi
         if (providerMap.get(uniqueLines[k]) !== uniqueLines[k]) changed = true;
       }
       if (complete && changed) {
-        writeLyricsCache(aiCacheKey, uniqueLines, providerMap, Date.now());
+        writeLyricsCache(aiCacheKey, uniqueLines, providerMap, Date.now(), provider.name);
       }
-      return { transMap: providerMap, providerName: provider.name, batchCount: chunks.length };
+      return { transMap: providerMap, providerName: provider.name, cachedBy: "", batchCount: chunks.length };
     } catch (e) {
       const msg = sanitizeLogText(e && e.message ? e.message : String(e), aiConfig);
       failures.push(provider.name + ": " + msg);
       if (!e || !e.noCooldown) {
         const status = e && e.status;
+        const isDailyQuota = status === 429 && /per\s*day|perday|daily|rpd|day\s*limit/i.test(msg);
         const cd =
           status === 401 || status === 403
             ? AI_AUTH_COOLDOWN_MS
-            : status === 429
-              ? AI_COOLDOWN_MS
-              : AI_ERR_COOLDOWN_MS;
+            : isDailyQuota
+              ? AI_DAILY_COOLDOWN_MS
+              : status === 429
+                ? AI_COOLDOWN_MS
+                : AI_ERR_COOLDOWN_MS;
         aiState.cooldowns[provider.name] = Date.now() + cd;
       }
     }
@@ -1997,6 +2017,7 @@ async function resolveTranslatedLines(
           translatedLines: exactLines,
           transMap: buildFirstOccurrenceMap(originalLines, exactLines),
           providerName: "official-alt",
+          cachedBy: "",
           batchCount: 0,
           sourceNote: "",
         };
@@ -2023,6 +2044,7 @@ async function resolveTranslatedLines(
             translatedLines: convLines,
             transMap: buildFirstOccurrenceMap(originalLines, convLines),
             providerName: conv.providerName,
+            cachedBy: conv.cachedBy || "",
             batchCount: conv.batchCount,
             sourceNote: "official " + opp.label,
           };
@@ -2066,6 +2088,7 @@ async function resolveTranslatedLines(
           translatedLines: aiLines,
           transMap: buildFirstOccurrenceMap(originalLines, aiLines),
           providerName: aiTranslated.providerName,
+          cachedBy: aiTranslated.cachedBy || "",
           batchCount: aiTranslated.batchCount,
           sourceNote: "",
         };
@@ -2093,6 +2116,7 @@ async function resolveTranslatedLines(
     translatedLines,
     transMap: buildFirstOccurrenceMap(originalLines, translatedLines),
     providerName: translated.providerName,
+    cachedBy: translated.cachedBy || "",
     batchCount: translated.batchCount,
     sourceNote: "",
   };
@@ -2149,14 +2173,52 @@ function formatSummary(
   return msg + " target=" + targetLang + " (" + spotifyLang + "/" + googleLang + ") ai=" + aiList;
 }
 
-function applyJsonBilingualLines(lineObjs, transMap, wasSyllableSynced) {
+function formatModelBadge(providerName, cachedBy, sourceNote) {
+  const isCached = providerName === "cache" || providerName === "cache(ai)";
+  const eff = cachedBy || providerName || "";
+  let label = eff;
+  if (eff === "gemini:gemini-helium") label = "Gemini Helium";
+  else if (eff === "gemini:gemini-3.5-flash-lite") label = "Gemini 3.5 Flash-Lite";
+  else if (eff === "gemini:gemini-3.1-flash-lite") label = "Gemini 3.1 Flash-Lite";
+  else if (eff.indexOf("gemini:") === 0) label = "Gemini " + eff.slice(7);
+  else if (eff === "openrouter:openrouter/free") label = "OpenRouter";
+  else if (eff.indexOf("openrouter:") === 0) label = "OpenRouter " + eff.slice(11);
+  else if (eff === "cloudflare:@cf/meta/llama-3.3-70b-instruct-fp8-fast") label = "Cloudflare Llama 3.3";
+  else if (eff.indexOf("cloudflare:") === 0) label = "Cloudflare " + eff.slice(11);
+  else if (eff === "official-alt") label = "Spotify 官方繁中";
+  else if (sourceNote) label = "Spotify 官方簡轉繁";
+  else if (eff === "android-at" || eff === "ios-it" || eff === "dict-chrome-ex" || eff === "gtx" || eff === "cache") {
+    label = "Google 翻譯";
+  } else if (eff === "cache(ai)") label = "AI";
+  return isCached ? label + "·快取" : label;
+}
+
+function attachModelBadgeToLines(originalLines, translatedLines, badge) {
+  if (!badge) return translatedLines;
+  const out = translatedLines.slice();
+  for (let i = 0; i < out.length; i++) {
+    const orig = String(originalLines[i] || "").trim();
+    if (orig && orig !== "♪" && out[i] && out[i] !== originalLines[i]) {
+      out[i] = out[i] + "  〔" + badge + "〕";
+      break;
+    }
+  }
+  return out;
+}
+
+function applyJsonBilingualLines(lineObjs, transMap, wasSyllableSynced, translatedLines) {
   if (!Array.isArray(lineObjs)) return;
   for (let i = 0; i < lineObjs.length; i++) {
     const lineObj = lineObjs[i];
     if (!lineObj) continue;
     const orig = typeof lineObj.words === "string" ? lineObj.words : "";
     const trimmedOrig = orig.trim();
-    const trans = transMap.has(trimmedOrig) ? transMap.get(trimmedOrig) : orig;
+    const trans =
+      Array.isArray(translatedLines) && i < translatedLines.length
+        ? translatedLines[i]
+        : transMap.has(trimmedOrig)
+          ? transMap.get(trimmedOrig)
+          : orig;
     const shouldAppend = Boolean(trimmedOrig && trimmedOrig !== "♪" && trans && trans !== orig);
     if (shouldAppend) lineObj.words = orig + "\n" + trans;
     if ((shouldAppend || wasSyllableSynced) && Array.isArray(lineObj.syllables)) {
@@ -2179,6 +2241,7 @@ async function main() {
   const rawBody = isQuanX ? $response.bodyBytes : $response.body;
   const targetLang = resolveTargetLang();
   const mode = resolveMode();
+  const showModel = resolveShowModel();
   const aiConfig = resolveAiConfig();
   lastAiConfig = aiConfig;
   const aiProviders = buildAiProviders(aiConfig);
@@ -2263,16 +2326,24 @@ async function main() {
       return $done({});
     }
 
+    const finalLines = showModel
+      ? attachModelBadgeToLines(
+          originalLines,
+          resolved.translatedLines,
+          formatModelBadge(resolved.providerName, resolved.cachedBy, resolved.sourceNote),
+        )
+      : resolved.translatedLines;
+
     if (mode === "bilingual") {
       const wasSyllableSynced = lyrics.syncType === "SYLLABLE_SYNCED";
       if (wasSyllableSynced) lyrics.syncType = "LINE_SYNCED";
-      applyJsonBilingualLines(lyrics.lines, resolved.transMap, wasSyllableSynced);
-      applyJsonBilingualLines(lyrics.previewLines, resolved.transMap, wasSyllableSynced);
+      applyJsonBilingualLines(lyrics.lines, resolved.transMap, wasSyllableSynced, finalLines);
+      applyJsonBilingualLines(lyrics.previewLines, resolved.transMap, wasSyllableSynced, null);
     } else {
       const kept = existing.filter(function (alt) {
         return !alt || String(alt.language || "").toLowerCase() !== spotifyLang.toLowerCase();
       });
-      const newAlt = { language: spotifyLang, lines: resolved.translatedLines };
+      const newAlt = { language: spotifyLang, lines: finalLines };
       if (isRtlLanguage(spotifyLang)) newAlt.isRtlLanguage = true;
       lyrics.alternatives = [newAlt].concat(kept);
       if (Array.isArray(lyrics.translation_languages) && !Array.isArray(lyrics.translationLanguages)) {
@@ -2363,10 +2434,18 @@ async function main() {
     return $done({});
   }
 
+  const finalLines = showModel
+    ? attachModelBadgeToLines(
+        info.lines,
+        resolved.translatedLines,
+        formatModelBadge(resolved.providerName, resolved.cachedBy, resolved.sourceNote),
+      )
+    : resolved.translatedLines;
+
   const outBytes =
     mode === "bilingual"
-      ? injectBilingualProto(binaryBody, info.lines, resolved.translatedLines, resolved.transMap)
-      : injectAlternativeProto(binaryBody, spotifyLang, resolved.translatedLines);
+      ? injectBilingualProto(binaryBody, info.lines, finalLines, resolved.transMap)
+      : injectAlternativeProto(binaryBody, spotifyLang, finalLines);
   if (!outBytes) {
     console.log("spotify-lyrics: failed to locate lyrics field, pass-through");
     return $done({});

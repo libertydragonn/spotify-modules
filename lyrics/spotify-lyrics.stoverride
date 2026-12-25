@@ -1,5 +1,5 @@
 name: Spotify 歌詞翻譯（Google / AI）
-desc: 必須開啟 MITM HTTPS 解密（並安裝信任 CA 憑證）與可連線 Google 的代理節點才能使用。預設免 Key 使用 Google 翻譯；選填 API Key 後依序啟用 Google Gemini（gemini-helium → gemini-3.5-flash-lite）→ OpenRouter（openrouter/free）→ Cloudflare Workers AI，失敗自動退回 Google 翻譯。
+desc: 必須開啟 MITM HTTPS 解密（並安裝信任 CA 憑證）與可連線 Google 的代理節點才能使用。預設免 Key 使用 Google 翻譯；選填 API Key 後依序啟用 Google Gemini（gemini-helium → gemini-3.5-flash-lite → gemini-3.1-flash-lite）→ OpenRouter（openrouter/free）→ Cloudflare Workers AI，失敗自動退回 Google 翻譯。
 
 http:
   mitm:
@@ -14,7 +14,7 @@ http:
       require-body: true
       binary-mode: true
       timeout: 15
-      argument: lang=zh-TW&mode=bilingual&geminiKey=&openrouterKey=&cfAccountId=&cfToken=
+      argument: lang=zh-TW&mode=bilingual&showModel=true&geminiKey=&openrouterKey=&cfAccountId=&cfToken=
 
 script-providers:
   spotify_lyrics_translate:
