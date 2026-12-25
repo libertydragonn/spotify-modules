@@ -5,9 +5,10 @@
 ## 使用前提
 
 > [!IMPORTANT]
-> **必須開啟 MITM HTTPS 解密才能使用。**
+> **必須開啟 MITM HTTPS 解密，並連接代理節點才能使用。**
 >
-> 請先在代理工具（Surge / Shadowrocket / Loon / Quantumult X / Stash）中**開啟 MITM（HTTPS 解密）**，並**安裝且信任對應的 CA 憑證**，模組才會生效。模組已自動將解密主機範圍收緊為 `spclient.wg.spotify.com` 與 `*-spclient.spotify.com`。
+> 1. **開啟 MITM（HTTPS 解密）**：請先在代理工具（Surge / Shadowrocket / Loon / Quantumult X / Stash）中開啟 MITM，並**安裝且信任對應的 CA 憑證**，模組才會生效。模組已自動將解密主機範圍收緊為 `spclient.wg.spotify.com` 與 `*-spclient.spotify.com`。
+> 2. **連接代理節點（如 VLESS 等協定）**：流量須透過代理節點與 MITM 處理才會生效，請先連接可用的 **VLESS** 等協定節點；如需自建節點，可於 VPS 使用 [3x-ui](https://github.com/MHSanaei/3x-ui) 等面板架設。
 
 > **重要提醒**：`full`（完整去廣告版）與 `lite`（輕量版）會攔截相同的 `bootstrap` 與 `customize` 端點，**請擇一啟用，勿同時開啟**。啟用後建議重新登入 Spotify 以套用設定，音質無法設為「超高」。
 
