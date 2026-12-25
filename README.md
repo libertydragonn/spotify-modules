@@ -34,12 +34,26 @@
 | Quantumult X (`.conf`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lite/spotify.conf` |
 | Stash (`.stoverride`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lite/spotify.stoverride` |
 
+### `lyrics` — Spotify 歌詞翻譯（Google 翻譯，免 API Key）
+
+以 **Google 翻譯**（`translate.googleapis.com`）取代原 `app2smile/rules` 的百度翻譯版本，不需申請任何 API Key。預設翻譯為 `zh-TW`（可透過參數 `lang` 改為 `zh-CN`、`en`、`ja`、`ko` 等）。
+
+> **相容性與隱私**：`lyrics` 僅攔截 `/color-lyrics/v2/track/`，**可與 `full` 或 `lite` 同時啟用（或單獨使用）**，不會互相衝突。腳本僅以 POST 傳送去重後的純歌詞文字，**不會**轉送 Spotify 請求標頭、Cookie、Authorization Token 或歌曲 ID。使用前請確認代理節點可連線至 Google 翻譯服務。
+
+| 用戶端 | 連結 |
+| :--- | :--- |
+| Surge / Shadowrocket (`.module`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/spotify-lyrics.module` |
+| Loon (`.lpx`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/spotify-lyrics.lpx` |
+| Quantumult X (`.conf`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/spotify-lyrics.conf` |
+| Stash (`.stoverride`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/spotify-lyrics.stoverride` |
+
 ## 已執行的安全性強化
 
 1. **消除第三方供應鏈風險**：所有 `script-path`、`url`、`icon`、`homepage`、`openUrl` 皆改指向本倉庫 `libertydragonn/spotify-modules`，並移除 `lite/spotify.module` 的 `script-update-interval=0`（加上 `timeout=10`）。
 2. **移除壓縮混淆與內嵌程式庫**：
    - `full/tools/build-spotify.mjs` 移除 `terser` 依賴，`full/scripts/spot-proto-ev3.js` 改以未壓縮可讀 JS 產出並附 `full/src/proto.js` SHA-256。
    - `lite/scripts/spotify-proto.js` 以零依賴、可讀的 wire-format protobuf 實作取代原本內嵌的 63 KB 壓縮 `protobuf.js`，並移除 `$notification.post` URL 洩漏與當機問題。
+   - `lyrics/scripts/spotify-lyrics.js` 以零依賴實作取代原本內嵌的 `protobuf-ts`、`md5` 與 `Env.min.js`，移除百度翻譯 API，改以分批 POST 呼叫 Google 翻譯（支援 Protobuf 與 JSON 回應），且不將 Spotify 憑證或錯誤 URL 洩漏至通知。
 3. **收緊 MITM 與 URL 正則**：
    - 所有設定的 MITM 主機皆收緊為 `spclient.wg.spotify.com, *-spclient.spotify.com`。
    - 所有 URL 正則皆嚴格錨定 `^https:\/\/(?:spclient\.wg|[\w-]+-spclient)\.spotify\.com(?::443)?\/`。
@@ -47,6 +61,7 @@
 4. **修正參數與輔助腳本**：
    - `full/spotify-vip.module` 補齊 `#!arguments=hide_podcast_recs:false`、`max-size=0` 並移除 `header-del if-none-match` 多餘單引號；`full/scripts/spot-NoHomeAd.js` 同時安全支援 Loon 物件與 Surge/Shadowrocket 字串 `$argument`。
    - `lite/scripts/spotify-json.js` 僅在 Spotify 主機移除 `:443` 並僅替換查詢參數 `platform=iphone`；`lite/scripts/spotify-qx-header.js` 改為複製 headers 並以不分大小寫刪除 `If-None-Match`。
+   - `lyrics/scripts/spotify-lyrics.js` 對 `lang` 參數做白名單驗證（非法或未替換的 `{{{lang}}}` 自動回退為 `zh-TW`），翻譯失敗或遇同語言歌詞時安全放行。
 
 ## 建置與測試
 

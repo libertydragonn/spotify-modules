@@ -4,6 +4,6 @@
   "description": "Hardened Spotify-only proxy modules (full + lite) with zero external dependencies.",
   "scripts": {
     "build": "node full/tools/build-spotify.mjs",
-    "test": "node full/tests/test.js && node full/tests/search.test.js && node full/tests/home.test.js && node lite/tests/spotify-proto.test.js"
+    "test": "node full/tests/test.js && node full/tests/search.test.js && node full/tests/home.test.js && node lite/tests/spotify-proto.test.js && node lyrics/tests/spotify-lyrics.test.js"
   }
 }

@@ -1,0 +1,20 @@
+name: Spotify 歌詞翻譯（Google 翻譯）
+desc: 必須開啟 MITM HTTPS 解密（並安裝信任 CA 憑證）與可連線 Google 的代理節點才能使用。使用 Google 翻譯，免 API Key，可單獨啟用或搭配 full / lite 模組同時使用。
+
+http:
+  mitm:
+    - 'spclient.wg.spotify.com'
+    - '*-spclient.spotify.com'
+  script:
+    - match: ^https:\/\/(?:spclient\.wg|[\w-]+-spclient)\.spotify\.com(?::443)?\/color-lyrics\/v2\/track\/
+      name: spotify_lyrics_translate
+      type: response
+      require-body: true
+      binary-mode: true
+      timeout: 15
+      argument: lang=zh-TW
+
+script-providers:
+  spotify_lyrics_translate:
+    url: https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/scripts/spotify-lyrics.js
+    interval: 86400
