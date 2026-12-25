@@ -180,6 +180,7 @@ function providerOf(url) {
     const m = /\/models\/([^:]+):generateContent/.exec(url);
     return "gemini:" + (m ? decodeURIComponent(m[1]) : "unknown");
   }
+  if (url.includes("ai-gateway.vercel.sh")) return "vercel";
   if (url.includes("openrouter.ai")) return "openrouter";
   if (url.includes("api.cloudflare.com")) return "cloudflare";
   if (url.includes("clients5.google.com")) return "dict-chrome-ex";
@@ -2507,6 +2508,362 @@ async function runTests() {
     assert.strictEqual(
       decodeColorLyrics(Buffer.from(r2.result.body)).lines[0].words,
       "Next track\n下一首歌  〔Gemini 3.1 Flash-Lite〕",
+    );
+  });
+
+  await test("Vercel AI Gateway request format, reasoning_effort, badge, model override, cooldown, and secret redaction", async () => {
+    const secret = "vck_SUPER_SECRET_VERCEL_TOKEN_987";
+    const store = {};
+    const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "Vercel song")] });
+
+    const r1 = await runScript({
+      store,
+      body: song,
+      argument: { showModel: "true", vercelKey: secret },
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "vercel");
+        assert.strictEqual(req.url, "https://ai-gateway.vercel.sh/v1/chat/completions");
+        assert.strictEqual(req.headers.Authorization, "Bearer " + secret);
+        assert.strictEqual(req["auto-cookie"], false);
+        assert.ok(!req.url.includes(secret));
+        const bodyObj = JSON.parse(req.body);
+        assert.strictEqual(bodyObj.model, "google/gemini-3.5-flash-lite");
+        assert.strictEqual(bodyObj.reasoning_effort, "minimal");
+        assert.strictEqual(bodyObj.max_tokens, 4096);
+        assert.strictEqual(bodyObj.messages[0].role, "system");
+        assert.strictEqual(bodyObj.messages[1].role, "user");
+        return {
+          status: 200,
+          body: JSON.stringify({ choices: [{ message: { content: '{"t":["Vercel 譯文"]}' } }] }),
+        };
+      },
+    });
+    assert.deepStrictEqual(r1.requests.map((r) => r.provider), ["vercel"]);
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(r1.result.body)).lines[0].words,
+      "Vercel song\nVercel 譯文  〔Vercel Gemini 3.5 Lite〕",
+    );
+    assert.ok(!JSON.stringify(store).includes(secret));
+    assert.ok(!r1.logs.join("\n").includes(secret));
+
+    const rCached = await runScript({
+      store,
+      body: song,
+      argument: { showModel: "true", vercelKey: secret },
+    });
+    assert.strictEqual(rCached.requests.length, 0);
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(rCached.result.body)).lines[0].words,
+      "Vercel song\nVercel 譯文  〔Vercel Gemini 3.5 Lite·快取〕",
+    );
+
+    // Custom non-reasoning model omits reasoning_effort and uses 〔Vercel <model>〕 badge
+    const rCustom = await runScript({
+      store: {},
+      body: song,
+      argument: { showModel: "true", vercelKey: secret, vercelModel: "openai/gpt-4o-mini" },
+      translateHandler: (req) => {
+        const bodyObj = JSON.parse(req.body);
+        assert.strictEqual(bodyObj.model, "openai/gpt-4o-mini");
+        assert.strictEqual(bodyObj.reasoning_effort, undefined);
+        return {
+          status: 200,
+          body: JSON.stringify({ choices: [{ message: { content: '{"t":["Mini 譯文"]}' } }] }),
+        };
+      },
+    });
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(rCustom.result.body)).lines[0].words,
+      "Vercel song\nMini 譯文  〔Vercel openai/gpt-4o-mini〕",
+    );
+
+    // google/gemini-4-* uses reasoning_effort: "low"
+    const rG4 = await runScript({
+      store: {},
+      body: song,
+      argument: { showModel: "true", vercelKey: secret, vercelModel: "google/gemini-4-hydrogen" },
+      translateHandler: (req) => {
+        const bodyObj = JSON.parse(req.body);
+        assert.strictEqual(bodyObj.model, "google/gemini-4-hydrogen");
+        assert.strictEqual(bodyObj.reasoning_effort, "low");
+        return {
+          status: 200,
+          body: JSON.stringify({ choices: [{ message: { content: '{"t":["氫四譯文"]}' } }] }),
+        };
+      },
+    });
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(rG4.result.body)).lines[0].words,
+      "Vercel song\n氫四譯文  〔Vercel google/gemini-4-hydrogen〕",
+    );
+
+    // HTTP 403 RestrictedModelsError redacts token, sets 10m auth cooldown, and falls back to OpenRouter
+    const storeErr = {};
+    const rErr = await runScript({
+      store: storeErr,
+      body: song,
+      argument: { showModel: "true", vercelKey: secret, openrouterKey: "sk-or-FB" },
+      translateHandler: (req) => {
+        if (req.provider === "vercel") {
+          return {
+            status: 403,
+            body: JSON.stringify({
+              error: { message: "RestrictedModelsError for key " + secret },
+            }),
+          };
+        }
+        assert.strictEqual(req.provider, "openrouter");
+        return {
+          status: 200,
+          body: JSON.stringify({ choices: [{ message: { content: '{"t":["改走OR"]}' } }] }),
+        };
+      },
+    });
+    assert.deepStrictEqual(rErr.requests.map((r) => r.provider), ["vercel", "openrouter"]);
+    assert.ok(!rErr.logs.join("\n").includes(secret));
+    assert.ok(rErr.logs.join("\n").includes("[redacted]"), rErr.logs.join("\n"));
+    const savedErr = JSON.parse(storeErr.spotify_lyrics_ai_state_v1);
+    assert.ok(savedErr.cooldowns["vercel:google/gemini-3.5-flash-lite"] > Date.now() + 5 * 60 * 1000);
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(rErr.result.body)).lines[0].words,
+      "Vercel song\n改走OR  〔OpenRouter〕",
+    );
+
+    // HTTP 402 falls back cleanly to Google Translate and triggers auth cooldown
+    const store402 = {};
+    const r402 = await runScript({
+      store: store402,
+      body: song,
+      argument: { showModel: "true", vercelKey: secret },
+      translateHandler: (req, q) => {
+        if (req.provider === "vercel") {
+          return { status: 402, body: JSON.stringify({ error: { message: "Insufficient credits " + secret } }) };
+        }
+        return { status: 200, body: defaultGoogleBody(req.provider, q, () => "Google保底") };
+      },
+    });
+    assert.ok(!r402.logs.join("\n").includes(secret));
+    assert.ok(JSON.parse(store402.spotify_lyrics_ai_state_v1).cooldowns["vercel:google/gemini-3.5-flash-lite"] > Date.now() + 5 * 60 * 1000);
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(r402.result.body)).lines[0].words,
+      "Vercel song\nGoogle保底  〔Google 翻譯〕",
+    );
+  });
+
+  await test("per-provider toggles disable providers without deleting keys across string, Loon boolean, QuanX prefs, and placeholders", async () => {
+    const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "Toggle check")] });
+    const allKeysQuery =
+      "lang=zh-TW&mode=bilingual&showModel=true&cache=false&geminiKey=AIzaKEEP&vercelKey=vck_KEEP&openrouterKey=sk-or-KEEP&cfAccountId=0123456789abcdef0123456789abcdef&cfToken=cf_KEEP";
+
+    // Disable Gemini only -> hits Vercel
+    const rNoGemini = await runScript({
+      store: {},
+      body: song,
+      argument: allKeysQuery + "&useGemini=false",
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "vercel");
+        return { status: 200, body: JSON.stringify({ choices: [{ message: { content: '{"t":["走Vercel"]}' } }] }) };
+      },
+    });
+    assert.deepStrictEqual(rNoGemini.requests.map((r) => r.provider), ["vercel"]);
+
+    // Disable Gemini + Vercel -> hits OpenRouter
+    const rNoGV = await runScript({
+      store: {},
+      body: song,
+      argument: allKeysQuery + "&useGemini=false&useVercel=false",
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "openrouter");
+        return { status: 200, body: JSON.stringify({ choices: [{ message: { content: '{"t":["走OR"]}' } }] }) };
+      },
+    });
+    assert.deepStrictEqual(rNoGV.requests.map((r) => r.provider), ["openrouter"]);
+
+    // Disable Gemini + Vercel + OpenRouter -> hits Cloudflare
+    const rOnlyCF = await runScript({
+      store: {},
+      body: song,
+      argument: allKeysQuery + "&useGemini=false&useVercel=false&useOpenrouter=false",
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "cloudflare");
+        return { status: 200, body: JSON.stringify({ choices: [{ message: { content: '{"t":["走CF"]}' } }] }) };
+      },
+    });
+    assert.deepStrictEqual(rOnlyCF.requests.map((r) => r.provider), ["cloudflare"]);
+
+    // Disable all 4 -> goes straight to Google Translate with 3.2s pure-MT budget
+    const rAllOff = await runScript({
+      store: {},
+      body: song,
+      argument: allKeysQuery + "&useGemini=false&useVercel=false&useOpenrouter=false&useCloudflare=false",
+      translateHandler: (req, q) => {
+        assert.ok(req.timeout <= 1800, "expected pure-MT timeout <= 1800, got " + req.timeout);
+        return { status: 200, body: defaultGoogleBody(req.provider, q, () => "純Google") };
+      },
+    });
+    assert.ok(rAllOff.requests.every((r) => ["android-at", "ios-it", "dict-chrome-ex", "gtx"].includes(r.provider)));
+    assert.ok(rAllOff.logs.some((l) => l.includes("ai=none")), rAllOff.logs.join("\n"));
+
+    // Loon native boolean switch object skips Gemini and emits NO warning for disabled bad Cloudflare config
+    const rLoon = await runScript({
+      loon: true,
+      store: {},
+      body: song,
+      argument: {
+        showModel: true,
+        cache: false,
+        useGemini: false,
+        geminiKey: "AIzaKEEP",
+        useVercel: true,
+        vercelKey: "vck_KEEP",
+        useCloudflare: false,
+        cfAccountId: "bad-hex",
+      },
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "vercel");
+        return { status: 200, body: JSON.stringify({ choices: [{ message: { content: '{"t":["Loon開關"]}' } }] }) };
+      },
+    });
+    assert.deepStrictEqual(rLoon.requests.map((r) => r.provider), ["vercel"]);
+    assert.ok(!rLoon.logs.some((l) => l.includes("config warning:")), rLoon.logs.join("\n"));
+
+    // Quantumult X $prefs switch disables Gemini and routes to Vercel
+    const rQx = await runScript({
+      quanX: true,
+      store: {
+        spotify_lyrics_use_gemini: "false",
+        spotify_lyrics_gemini_key: "AIzaKEEP",
+        spotify_lyrics_vercel_key: "vck_KEEP",
+        spotify_lyrics_show_model: "true",
+      },
+      body: song,
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "vercel");
+        return { status: 200, body: JSON.stringify({ choices: [{ message: { content: '{"t":["QX開關"]}' } }] }) };
+      },
+    });
+    assert.deepStrictEqual(rQx.requests.map((r) => r.provider), ["vercel"]);
+
+    // Unsubstituted placeholder falls back to store (if set) or defaults to enabled
+    const rPlaceholderStore = await runScript({
+      store: { spotify_lyrics_use_gemini: "false" },
+      body: song,
+      argument: allKeysQuery + "&useGemini={{{useGemini}}}",
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "vercel");
+        return { status: 200, body: JSON.stringify({ choices: [{ message: { content: '{"t":["佔位符回退"]}' } }] }) };
+      },
+    });
+    assert.deepStrictEqual(rPlaceholderStore.requests.map((r) => r.provider), ["vercel"]);
+
+    const rPlaceholderDefault = await runScript({
+      store: {},
+      body: song,
+      argument: allKeysQuery + "&useGemini={{{useGemini}}}",
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "gemini:gemini-helium");
+        return {
+          status: 200,
+          body: JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ t: ["預設開啟"] }) }] } }] }),
+        };
+      },
+    });
+    assert.deepStrictEqual(rPlaceholderDefault.requests.map((r) => r.provider), ["gemini:gemini-helium"]);
+  });
+
+  await test("4-tier AI cascading reserves 2000ms per downstream tier within 14.5s and fast-fails cleanly", async () => {
+    const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "Four tier cascade")] });
+    const fourTierArg = {
+      showModel: "true",
+      geminiKey: "AIzaFOUR",
+      vercelKey: "vck_FOUR",
+      openrouterKey: "sk-or-FOUR",
+      cfAccountId: "0123456789abcdef0123456789abcdef",
+      cfToken: "cf_FOUR",
+    };
+
+    // Case A: worst-case sequential timeouts across all 4 tiers stay strictly within 12.5s AI budget (2s Google reserve)
+    const startA = 1_700_000_000_000;
+    let nowA = startA;
+    const resA = await runScript({
+      loon: true,
+      store: {},
+      body: song,
+      nowFn: () => nowA,
+      argument: fourTierArg,
+      translateHandler: (req) => {
+        if (req.provider === "gemini:gemini-helium") {
+          assert.strictEqual(req.timeout, 4000);
+          nowA += 4000;
+          return new Error("request timeout");
+        }
+        if (req.provider === "gemini:gemini-3.5-flash-lite") {
+          assert.strictEqual(req.timeout, 2500);
+          nowA += 2500;
+          return new Error("request timeout");
+        }
+        if (req.provider === "vercel") {
+          assert.strictEqual(req.timeout, 2000);
+          nowA += 2000;
+          return new Error("request timeout");
+        }
+        if (req.provider === "openrouter") {
+          assert.strictEqual(req.timeout, 2000);
+          nowA += 2000;
+          return new Error("request timeout");
+        }
+        assert.strictEqual(req.provider, "cloudflare");
+        assert.strictEqual(req.timeout, 2000);
+        nowA += 2000;
+        return {
+          status: 200,
+          body: JSON.stringify({ choices: [{ message: { content: '{"t":["四層保底成功"]}' } }] }),
+        };
+      },
+    });
+    assert.strictEqual(nowA - startA, 12500);
+    assert.deepStrictEqual(
+      resA.requests.map((r) => r.provider),
+      ["gemini:gemini-helium", "gemini:gemini-3.5-flash-lite", "vercel", "openrouter", "cloudflare"],
+    );
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(resA.result.body)).lines[0].words,
+      "Four tier cascade\n四層保底成功  〔Cloudflare Llama 3.3〕",
+    );
+
+    // Case B: fast Gemini 403 jumps straight to Vercel with full 5000ms timeout, then 402 -> OR 429 -> CF
+    const startB = 1_700_000_000_000;
+    const resB = await runScript({
+      loon: true,
+      store: {},
+      body: song,
+      nowFn: () => startB,
+      argument: fourTierArg,
+      translateHandler: (req) => {
+        if (req.provider === "gemini:gemini-helium") {
+          return { status: 403, body: JSON.stringify({ error: { message: "API key invalid" } }) };
+        }
+        if (req.provider === "vercel") {
+          assert.strictEqual(req.timeout, 5000);
+          return { status: 402, body: JSON.stringify({ error: { message: "credits exhausted" } }) };
+        }
+        if (req.provider === "openrouter") {
+          return { status: 429, body: JSON.stringify({ error: { message: "rate limited" } }) };
+        }
+        assert.strictEqual(req.provider, "cloudflare");
+        return {
+          status: 200,
+          body: JSON.stringify({ choices: [{ message: { content: '{"t":["快速串聯CF"]}' } }] }),
+        };
+      },
+    });
+    assert.deepStrictEqual(
+      resB.requests.map((r) => r.provider),
+      ["gemini:gemini-helium", "vercel", "openrouter", "cloudflare"],
+    );
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(resB.result.body)).lines[0].words,
+      "Four tier cascade\n快速串聯CF  〔Cloudflare Llama 3.3〕",
     );
   });
 

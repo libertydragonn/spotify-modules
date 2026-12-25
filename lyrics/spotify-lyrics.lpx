@@ -1,5 +1,5 @@
 #!name = Spotify Lyrics Translation (Google / AI)
-#!desc = Requires MITM HTTPS decryption (with a trusted CA certificate) and a proxy node that can reach Google. Free Google Translate by default (no key required). Optional keys enable: Google Gemini (gemini-helium -> gemini-4-hydrogen -> gemini-3.5-flash-lite -> gemini-3.1-flash-lite) -> OpenRouter (openrouter/free) -> Cloudflare Workers AI -> Google Translate fallback.
+#!desc = Requires MITM HTTPS decryption (with a trusted CA certificate) and a proxy node that can reach Google. Free Google Translate by default (no key required). Optional keys with per-provider toggle switches enable: Google Gemini (gemini-helium -> gemini-4-hydrogen -> gemini-3.5-flash-lite -> gemini-3.1-flash-lite) -> Vercel AI Gateway (default google/gemini-3.5-flash-lite) -> OpenRouter (openrouter/free) -> Cloudflare Workers AI -> Google Translate fallback.
 #!openUrl = https://github.com/libertydragonn/spotify-modules
 #!tag = Spotify, Lyrics, Translate
 #!system = iOS,iPadOS,macOS
@@ -10,10 +10,16 @@
 [Argument]
 lang = select,"zh-TW","zh-CN","en","ja","ko","fr","de","es",tag=Target language,desc=Target language code (default zh-TW)
 mode = select,"bilingual","native",tag=Display mode,desc=bilingual (inline original + translation, recommended for iOS Traditional Chinese) or native (Spotify translation menu)
-showModel = select,"true","false",tag=Show translation model,desc=Append the model badge (e.g. 〔Gemini Helium〕) to the first translated line
-cache = select,"true","false",tag=Enable translation cache,desc=Cache translated lyrics locally for 24h (set false to disable and clear existing script cache)
+showModel = switch,true,tag=Show translation model,desc=Append the model badge (e.g. 〔Gemini Helium〕) to the first translated line
+cache = switch,true,tag=Enable translation cache,desc=Cache translated lyrics locally for 24h (turn off to disable and clear existing script cache)
+useGemini = switch,true,tag=Enable Google Gemini,desc=Toggle Google Gemini on/off without clearing geminiKey
 geminiKey = input,"",tag=Gemini API Key (optional),desc=Google AI Studio API key (gemini-helium -> gemini-4-hydrogen -> gemini-3.5-flash-lite -> gemini-3.1-flash-lite). Leave blank to skip.
+useVercel = switch,true,tag=Enable Vercel AI Gateway,desc=Toggle Vercel AI Gateway on/off without clearing vercelKey
+vercelKey = input,"",tag=Vercel AI Gateway Key (optional),desc=Vercel AI Gateway API key (Free Tier includes $5/mo credits after adding a payment method). Leave blank to skip.
+vercelModel = input,"google/gemini-3.5-flash-lite",tag=Vercel Model (optional),desc=Vercel AI Gateway model slug (default google/gemini-3.5-flash-lite; e.g. openai/gpt-4o-mini)
+useOpenrouter = switch,true,tag=Enable OpenRouter,desc=Toggle OpenRouter on/off without clearing openrouterKey
 openrouterKey = input,"",tag=OpenRouter API Key (optional),desc=OpenRouter API key using openrouter/free. Leave blank to skip.
+useCloudflare = switch,true,tag=Enable Cloudflare AI,desc=Toggle Cloudflare Workers AI on/off without clearing cfAccountId/cfToken
 cfAccountId = input,"",tag=Cloudflare Account ID (optional),desc=Cloudflare Account ID (hex) for Workers AI fallback. Must be set with cfToken.
 cfToken = input,"",tag=Cloudflare API Token (optional),desc=Cloudflare Workers AI API token. Leave blank to skip.
 
@@ -27,4 +33,4 @@ AND,((DOMAIN-SUFFIX, spotify.com), (PROTOCOL, QUIC)),REJECT
 hostname = spclient.spotify.com, spclient.wg.spotify.com, *-spclient.spotify.com, *-spclient.wg.spotify.com
 
 [Script]
-http-response ^https:\/\/(?:[\w-]+-)?spclient(?:\.wg)?\.spotify\.com(?::443)?\/color-lyrics\/v2\/(?:download\/)?track\/ script-path=https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/scripts/spotify-lyrics.js, requires-body=true, binary-body-mode=true, timeout=18, argument=[{lang},{mode},{showModel},{cache},{geminiKey},{openrouterKey},{cfAccountId},{cfToken}], tag=Spotify Lyrics Translate
+http-response ^https:\/\/(?:[\w-]+-)?spclient(?:\.wg)?\.spotify\.com(?::443)?\/color-lyrics\/v2\/(?:download\/)?track\/ script-path=https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/scripts/spotify-lyrics.js, requires-body=true, binary-body-mode=true, timeout=18, argument=[{lang},{mode},{showModel},{cache},{useGemini},{geminiKey},{useVercel},{vercelKey},{vercelModel},{useOpenrouter},{openrouterKey},{useCloudflare},{cfAccountId},{cfToken}], tag=Spotify Lyrics Translate

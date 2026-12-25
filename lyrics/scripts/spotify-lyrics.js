@@ -8,12 +8,15 @@
  *   so Traditional Chinese works reliably on Spotify iOS 9.2.x even without an official
  *   translation button. Optional mode=native injects BCP-47 tags into alternatives (field 9)
  *   and translation_languages (field 19).
- * - Optional BYOK AI LLM translation chain (strict priority order, falls back seamlessly to free
- *   Google Translate whenever unconfigured, rate-limited, blocked, invalid, or timed out):
- *     1. Google Gemini (geminiKey): gemini-helium -> gemini-4-hydrogen -> gemini-3.5-flash-lite -> gemini-3.1-flash-lite (LOW thinking on gemini-4-*, MINIMAL on helium/3.*)
- *     2. OpenRouter free (openrouterKey): openrouter/free
- *     3. Cloudflare Workers AI free (cfAccountId + cfToken): @cf/meta/llama-3.3-70b-instruct-fp8-fast
- *     4. Free Google Translate fallback: android-at POST -> ios-it -> dict-chrome-ex -> gtx
+ * - Optional BYOK AI LLM translation chain (strict priority order, per-provider toggles
+ *   useGemini/useVercel/useOpenrouter/useCloudflare let you disable any provider without deleting
+ *   its saved key; falls back seamlessly to free Google Translate whenever unconfigured, disabled,
+ *   rate-limited, blocked, invalid, or timed out):
+ *     1. Google Gemini (useGemini + geminiKey): gemini-helium -> gemini-4-hydrogen -> gemini-3.5-flash-lite -> gemini-3.1-flash-lite (LOW thinking on gemini-4-*, MINIMAL on helium/3.*)
+ *     2. Vercel AI Gateway (useVercel + vercelKey, optional vercelModel): default google/gemini-3.5-flash-lite via https://ai-gateway.vercel.sh/v1/chat/completions
+ *     3. OpenRouter free (useOpenrouter + openrouterKey): openrouter/free
+ *     4. Cloudflare Workers AI free (useCloudflare + cfAccountId + cfToken): @cf/meta/llama-3.3-70b-instruct-fp8-fast
+ *     5. Free Google Translate fallback: android-at POST -> ios-it -> dict-chrome-ex -> gtx
  * - Optional showModel flag appends a compact model badge (e.g. 〔Gemini Helium〕) to the first
  *   translated lyric line only (no duplication on repeated lines or preview_lines). Optional cache
  *   flag (default true; false disables and clears spotify_lyrics_cache_v1).
@@ -24,7 +27,8 @@
  *   70% alignment coverage check, preferred-provider memory & 5-min failure cooldown, cold-start
  *   staggered hedging (450ms), local content-hashed translation cache (namespaced separately for
  *   AI vs MT, no track IDs/tokens/keys stored), and hard time budgets (3.2s pure Google Translate,
- *   14.5s (strictly below Spotify iOS's 20s client cutoff) with 2s Google reserve and 2.5s per-downstream-tier reserve when AI keys are configured).
+ *   14.5s (strictly below Spotify iOS's 20s client cutoff) with 2s Google reserve and adaptive
+ *   per-downstream-tier reserve (2.5s for <=3 active tiers, 2.0s when all 4 tiers are active)).
  * - Rewrites both LyricsLine (field 2) and preview_lines (field 17) in bilingual mode.
  * - Returns body-only via $done({ body }) / $done({ bodyBytes }) without mutating HTTP/2
  *   response headers (matching working Shadowrocket/Surge/Loon/Stash protobuf scripts).
@@ -59,6 +63,7 @@ const DEFAULT_LANG = "zh-TW";
 const DEFAULT_MODE = "bilingual";
 const DEFAULT_SHOW_MODEL = false;
 const DEFAULT_CACHE = true;
+const DEFAULT_USE_AI_PROVIDER = true;
 const LANG_RE = /^[a-z]{2,3}(?:-[A-Za-z]{2,4}){0,2}$/;
 const MAX_TOTAL_MS = 3200;
 const MAX_REQ_MS = 1800;
@@ -81,9 +86,11 @@ const AI_ERR_COOLDOWN_MS = 5 * 60 * 1000;
 const AI_MAX_LINES = 120;
 const AI_MAX_CHARS = 6000;
 const DEFAULT_GEMINI_MODELS = ["gemini-helium", "gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
+const DEFAULT_VERCEL_MODEL = "google/gemini-3.5-flash-lite";
 const DEFAULT_OPENROUTER_MODEL = "openrouter/free";
 const DEFAULT_CF_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const GEMINI_MODEL_RE = /^[A-Za-z0-9._-]+$/;
+const VERCEL_MODEL_RE = /^[A-Za-z0-9._:/-]+$/;
 const OPENROUTER_MODEL_RE = /^[A-Za-z0-9._:/-]+$/;
 const CF_ACCOUNT_ID_RE = /^[a-fA-F0-9]{16,64}$/;
 const CF_MODEL_RE = /^@[A-Za-z0-9._/-]+$/;
@@ -645,34 +652,46 @@ function resolveMode() {
   return DEFAULT_MODE;
 }
 
-function resolveShowModel() {
-  const fromArg = readRawArgument("showModel");
-  const raw = fromArg ? fromArg : readStore("spotify_lyrics_show_model");
+function parseBoolValue(raw) {
   const lower = stripOuterQuotes(String(raw || "")).toLowerCase();
   if (lower === "true" || lower === "1" || lower === "yes" || lower === "on") return true;
   if (lower === "false" || lower === "0" || lower === "no" || lower === "off" || lower === "none") return false;
-  return DEFAULT_SHOW_MODEL;
+  return null;
+}
+
+function resolveBoolSetting(argName, storeKey, defaultVal) {
+  const fromArg = parseBoolValue(readRawArgument(argName));
+  if (fromArg !== null) return fromArg;
+  const fromStore = parseBoolValue(readStore(storeKey));
+  if (fromStore !== null) return fromStore;
+  return defaultVal;
+}
+
+function resolveShowModel() {
+  return resolveBoolSetting("showModel", "spotify_lyrics_show_model", DEFAULT_SHOW_MODEL);
 }
 
 function resolveCacheEnabled() {
-  const fromArg = readRawArgument("cache");
-  const raw = fromArg ? fromArg : readStore("spotify_lyrics_cache");
-  const lower = stripOuterQuotes(String(raw || "")).toLowerCase();
-  if (lower === "false" || lower === "0" || lower === "no" || lower === "off" || lower === "none") return false;
-  if (lower === "true" || lower === "1" || lower === "yes" || lower === "on") return true;
-  return DEFAULT_CACHE;
+  return resolveBoolSetting("cache", "spotify_lyrics_cache", DEFAULT_CACHE);
 }
 
 function resolveAiConfig() {
   const rawGeminiModel = readConfigSecret("geminiModel", "spotify_lyrics_gemini_model");
+  const rawVercelModel = readConfigSecret("vercelModel", "spotify_lyrics_vercel_model");
   const rawOpenRouterModel = readConfigSecret("openrouterModel", "spotify_lyrics_openrouter_model");
   const rawCfAccountId = readConfigSecret("cfAccountId", "spotify_lyrics_cf_account_id");
   const rawCfModel = readConfigSecret("cfModel", "spotify_lyrics_cf_model");
   return {
+    useGemini: resolveBoolSetting("useGemini", "spotify_lyrics_use_gemini", DEFAULT_USE_AI_PROVIDER),
     geminiKey: readConfigSecret("geminiKey", "spotify_lyrics_gemini_key"),
     geminiModel: GEMINI_MODEL_RE.test(rawGeminiModel) ? rawGeminiModel : "",
+    useVercel: resolveBoolSetting("useVercel", "spotify_lyrics_use_vercel", DEFAULT_USE_AI_PROVIDER),
+    vercelKey: readConfigSecret("vercelKey", "spotify_lyrics_vercel_key"),
+    vercelModel: VERCEL_MODEL_RE.test(rawVercelModel) ? rawVercelModel : DEFAULT_VERCEL_MODEL,
+    useOpenrouter: resolveBoolSetting("useOpenrouter", "spotify_lyrics_use_openrouter", DEFAULT_USE_AI_PROVIDER),
     openrouterKey: readConfigSecret("openrouterKey", "spotify_lyrics_openrouter_key"),
     openrouterModel: OPENROUTER_MODEL_RE.test(rawOpenRouterModel) ? rawOpenRouterModel : DEFAULT_OPENROUTER_MODEL,
+    useCloudflare: resolveBoolSetting("useCloudflare", "spotify_lyrics_use_cloudflare", DEFAULT_USE_AI_PROVIDER),
     cfAccountId: CF_ACCOUNT_ID_RE.test(rawCfAccountId) ? rawCfAccountId : "",
     cfToken: readConfigSecret("cfToken", "spotify_lyrics_cf_token"),
     cfModel: CF_MODEL_RE.test(rawCfModel) ? rawCfModel : DEFAULT_CF_MODEL,
@@ -682,12 +701,14 @@ function resolveAiConfig() {
 function collectAiConfigWarnings(aiConfig) {
   const warnings = [];
   const fields = [
-    ["geminiKey", "spotify_lyrics_gemini_key"],
-    ["openrouterKey", "spotify_lyrics_openrouter_key"],
-    ["cfAccountId", "spotify_lyrics_cf_account_id"],
-    ["cfToken", "spotify_lyrics_cf_token"],
+    ["geminiKey", "spotify_lyrics_gemini_key", !aiConfig || aiConfig.useGemini !== false],
+    ["vercelKey", "spotify_lyrics_vercel_key", !aiConfig || aiConfig.useVercel !== false],
+    ["openrouterKey", "spotify_lyrics_openrouter_key", !aiConfig || aiConfig.useOpenrouter !== false],
+    ["cfAccountId", "spotify_lyrics_cf_account_id", !aiConfig || aiConfig.useCloudflare !== false],
+    ["cfToken", "spotify_lyrics_cf_token", !aiConfig || aiConfig.useCloudflare !== false],
   ];
   for (let i = 0; i < fields.length; i++) {
+    if (!fields[i][2]) continue;
     const argName = fields[i][0];
     const storeKey = fields[i][1];
     const raw = stripOuterQuotes(readUnfilteredConfigValue(argName, storeKey));
@@ -706,14 +727,16 @@ function collectAiConfigWarnings(aiConfig) {
       warnings.push(argName + " contains whitespace");
     }
   }
-  const cleanedCfAccountId = cleanOptionalValue(
-    readUnfilteredConfigValue("cfAccountId", "spotify_lyrics_cf_account_id"),
-  );
-  if (cleanedCfAccountId && !CF_ACCOUNT_ID_RE.test(cleanedCfAccountId)) {
-    warnings.push("invalid cfAccountId format (expected 16-64 hex chars)");
-  }
-  if (aiConfig && ((aiConfig.cfAccountId && !aiConfig.cfToken) || (!aiConfig.cfAccountId && aiConfig.cfToken))) {
-    warnings.push("cloudflare requires both cfAccountId and cfToken");
+  if (!aiConfig || aiConfig.useCloudflare !== false) {
+    const cleanedCfAccountId = cleanOptionalValue(
+      readUnfilteredConfigValue("cfAccountId", "spotify_lyrics_cf_account_id"),
+    );
+    if (cleanedCfAccountId && !CF_ACCOUNT_ID_RE.test(cleanedCfAccountId)) {
+      warnings.push("invalid cfAccountId format (expected 16-64 hex chars)");
+    }
+    if (aiConfig && ((aiConfig.cfAccountId && !aiConfig.cfToken) || (!aiConfig.cfAccountId && aiConfig.cfToken))) {
+      warnings.push("cloudflare requires both cfAccountId and cfToken");
+    }
   }
   return warnings;
 }
@@ -721,7 +744,7 @@ function collectAiConfigWarnings(aiConfig) {
 function buildAiProviders(aiConfig) {
   const list = [];
   if (!aiConfig) return list;
-  if (aiConfig.geminiKey) {
+  if (aiConfig.useGemini !== false && aiConfig.geminiKey) {
     const models = [];
     if (aiConfig.geminiModel) models.push(aiConfig.geminiModel);
     for (let i = 0; i < DEFAULT_GEMINI_MODELS.length; i++) {
@@ -731,14 +754,21 @@ function buildAiProviders(aiConfig) {
       list.push({ type: "gemini", name: "gemini:" + models[i], model: models[i] });
     }
   }
-  if (aiConfig.openrouterKey) {
+  if (aiConfig.useVercel !== false && aiConfig.vercelKey) {
+    list.push({
+      type: "vercel",
+      name: "vercel:" + aiConfig.vercelModel,
+      model: aiConfig.vercelModel,
+    });
+  }
+  if (aiConfig.useOpenrouter !== false && aiConfig.openrouterKey) {
     list.push({
       type: "openrouter",
       name: "openrouter:" + aiConfig.openrouterModel,
       model: aiConfig.openrouterModel,
     });
   }
-  if (aiConfig.cfAccountId && aiConfig.cfToken) {
+  if (aiConfig.useCloudflare !== false && aiConfig.cfAccountId && aiConfig.cfToken) {
     list.push({
       type: "cloudflare",
       name: "cloudflare:" + aiConfig.cfModel,
@@ -751,7 +781,7 @@ function buildAiProviders(aiConfig) {
 function sanitizeLogText(msg, aiConfig) {
   let out = String(msg || "");
   if (!aiConfig) return out;
-  const secrets = [aiConfig.geminiKey, aiConfig.openrouterKey, aiConfig.cfToken, aiConfig.cfAccountId];
+  const secrets = [aiConfig.geminiKey, aiConfig.vercelKey, aiConfig.openrouterKey, aiConfig.cfToken, aiConfig.cfAccountId];
   for (let i = 0; i < secrets.length; i++) {
     const s = secrets[i];
     if (s) out = out.split(s).join("[redacted]");
@@ -1843,6 +1873,25 @@ async function runAiChunk(provider, chunk, sourceLang, targetLang, aiConfig, aiD
       contents: [{ role: "user", parts: [{ text: prompts.userPrompt }] }],
       generationConfig,
     };
+  } else if (provider.type === "vercel") {
+    url = "https://ai-gateway.vercel.sh/v1/chat/completions";
+    headers = {
+      "Content-Type": "application/json; charset=UTF-8",
+      Authorization: "Bearer " + aiConfig.vercelKey,
+    };
+    payload = {
+      model: provider.model,
+      messages: [
+        { role: "system", content: prompts.systemPrompt },
+        { role: "user", content: prompts.userPrompt },
+      ],
+      max_tokens: 4096,
+    };
+    if (/^google\/gemini-4/i.test(provider.model)) {
+      payload.reasoning_effort = "low";
+    } else if (/^google\/gemini-(?:helium|3)/i.test(provider.model)) {
+      payload.reasoning_effort = "minimal";
+    }
   } else if (provider.type === "openrouter") {
     url = "https://openrouter.ai/api/v1/chat/completions";
     headers = {
@@ -1921,6 +1970,20 @@ function extractHttpErrorDetail(bodyText, aiConfig) {
   return detail;
 }
 
+function countAvailableTiers(aiProviders, aiState, now) {
+  const seen = Object.create(null);
+  let count = 0;
+  for (let i = 0; i < aiProviders.length; i++) {
+    const p = aiProviders[i];
+    if (seen[p.type]) continue;
+    const exp = aiState.cooldowns[p.name];
+    if (typeof exp === "number" && exp > now) continue;
+    seen[p.type] = true;
+    count++;
+  }
+  return count;
+}
+
 function countDownstreamAvailableTiers(aiProviders, currentIndex, aiState, now) {
   const currentType = aiProviders[currentIndex].type;
   const seen = Object.create(null);
@@ -1975,7 +2038,9 @@ async function translateLinesWithAi(
   const skippedGroups = Object.create(null);
   let heavyGeminiTimedOut = false;
   const initialAiBudget = Math.max(0, aiDeadline - now);
-  const tierReserveUnit = Math.min(AI_TIER_RESERVE_MS, Math.floor(initialAiBudget / 3));
+  const activeTiers = countAvailableTiers(aiProviders, aiState, now);
+  const baseTierReserve = activeTiers >= 4 ? 2000 : AI_TIER_RESERVE_MS;
+  const tierReserveUnit = Math.min(baseTierReserve, Math.floor(initialAiBudget / Math.max(3, activeTiers)));
   const minTierAttemptMs = Math.max(MIN_REMAINING_MS, Math.min(AI_MIN_TIER_ATTEMPT_MS, tierReserveUnit));
 
   for (let i = 0; i < aiProviders.length; i++) {
@@ -2168,7 +2233,7 @@ async function resolveTranslatedLines(
     }
   }
 
-  // Step C: try configured AI LLM chain first (Gemini -> OpenRouter -> Cloudflare), then free Google Translate.
+  // Step C: try configured AI LLM chain first (Gemini -> Vercel -> OpenRouter -> Cloudflare), then free Google Translate.
   const unique = collectUniqueLines(originalLines);
   if (unique.length === 0 || !canTranslateAny(unique)) {
     return { skip: true, reason: "no translatable lines" };
@@ -2303,6 +2368,8 @@ function formatModelBadge(providerName, cachedBy, sourceNote) {
   else if (eff === "gemini:gemini-3.5-flash-lite") label = "Gemini 3.5 Flash-Lite";
   else if (eff === "gemini:gemini-3.1-flash-lite") label = "Gemini 3.1 Flash-Lite";
   else if (eff.indexOf("gemini:") === 0) label = "Gemini " + eff.slice(7);
+  else if (eff === "vercel:google/gemini-3.5-flash-lite") label = "Vercel Gemini 3.5 Lite";
+  else if (eff.indexOf("vercel:") === 0) label = "Vercel " + eff.slice(7);
   else if (eff === "openrouter:openrouter/free") label = "OpenRouter";
   else if (eff.indexOf("openrouter:") === 0) label = "OpenRouter " + eff.slice(11);
   else if (eff === "cloudflare:@cf/meta/llama-3.3-70b-instruct-fp8-fast") label = "Cloudflare Llama 3.3";
