@@ -51,10 +51,10 @@
 預設**免 API Key** 使用多端點 **Google 翻譯**自動備援（`android-at` POST → `ios-it` → `dict-chrome-ex` → `gtx`），取代原 `app2smile/rules` 的百度翻譯版本，降低單一 VPS／機房 IP 遇到 HTTP 429 的機率。預設語言為 `zh-TW`（可透過參數 `lang` 改為 `zh-CN`、`en`、`ja`、`ko` 等）。
 
 > **選填 AI 語境翻譯（BYOK，嚴格優先順序）**：若想讓俚語、雙關與隱喻翻得更到位，可填入以下任一或全部免費 API Key，腳本會依序呼叫並於失敗／限流／超時／內容封鎖／格式異常時自動降級（留空則完全不呼叫 AI）：
-> 1. **Google Gemini（`geminiKey`）**：`gemini-helium`（20 RPD，`MINIMAL`）→ `gemini-4-hydrogen`（20 RPD，`LOW`）→ `gemini-3.5-flash-lite`（500 RPD，`MINIMAL`）→ `gemini-3.1-flash-lite`（500 RPD，`MINIMAL`）（`gemini-4-hydrogen` 因 Gemini 4 系列不支援 `MINIMAL` 會自動改送 `thinkingLevel: "LOW"`，其餘維持 `"MINIMAL"` 以壓低延遲與輸出；需連線台灣／日本／新加坡／美國等支援地區代理節點，不支援香港 IP；Google AI Studio 免費層免綁卡，合計每日免費 **1,040 次請求**，於美西時間午夜重置；遇到每日配額 `429` 會自動冷卻 60 分鐘立即切換下一個模型）。
+> 1. **Google Gemini（`geminiKey`）**：`gemini-helium`（20 RPD，`MINIMAL`）→ `gemini-4-hydrogen`（20 RPD，`LOW`）→ `gemini-3.5-flash-lite`（500 RPD，`MINIMAL`）→ `gemini-3.1-flash-lite`（500 RPD，`MINIMAL`）（`gemini-4-hydrogen` 因 Gemini 4 系列不支援 `MINIMAL` 會自動改送 `thinkingLevel: "LOW"`，其餘維持 `"MINIMAL"` 以壓低延遲與輸出；需連線台灣／日本／新加坡／美國等支援地區代理節點，不支援香港 IP；Google AI Studio 免費層免綁卡，合計每日免費 **1,040 次請求**，於美西時間午夜重置；遇到每日配額 `429` 會自動冷卻 60 分鐘立即切換下一個模型；若遇到帳號／地區級錯誤如 HTTP 400 不支援地區或金鑰無效、401／403，會直接將整組 Gemini 冷卻 10 分鐘並立刻轉交 OpenRouter → Cloudflare）。
 > 2. **OpenRouter 免費路由（`openrouterKey`）**：`openrouter/free`（未儲值免費帳號預設每日 50 次請求，適合當作第二備援）。
 > 3. **Cloudflare Workers AI（`cfAccountId` + `cfToken`）**：`@cf/meta/llama-3.3-70b-instruct-fp8-fast`（需兩者同時填寫；免費層每日 10,000 Neurons，啟用 `options.rejectIfBusy: true` 快速失敗不排隊）。**注意**：這是最後順位備援，只要前面的 Gemini（合計 1,040 次/天）或 OpenRouter 成功就不會被呼叫；若想單獨測試 Cloudflare，可暫時將 `geminiKey` 與 `openrouterKey` 設為 `none`。
-> 4. **免費 Google 翻譯保底**：上述 AI 全部失敗、冷卻中或留空時自動退回（純 Google 模式硬超時預算 `3.2s`；啟用 AI 時總預算 `11.5s`，並保留 `2.5s` 給 Google 翻譯保底）。
+> 4. **免費 Google 翻譯保底**：上述 AI 全部失敗、冷卻中或留空時自動退回（純 Google 模式硬超時預算 `3.2s`；啟用 AI 時總預算 `12.5s`，保留 `2.2s` 給 Google 翻譯保底，並為每個可用的下一級 AI 服務商［OpenRouter／Cloudflare］各保留 `2.5s`，避免 Gemini 單級超時拖垮後續備援）。
 >
 > - **設定方式**：
 >   - **Shadowrocket / Surge（推薦，更新模組不會遺失 Key）**：打開 `配置` → `模組` → 點擊 `Spotify 歌詞翻譯（Google / AI）` → **`編輯參數`**，在 `geminiKey`、`openrouterKey`、`cfAccountId`、`cfToken` 欄位將預設的 `none` **直接取代為純金鑰**（**不要**加 `{{{ }}}`、不要加引號、不要有前後空白；不用的欄位保持 `none` 或留空），並保持 `[Script]` 裡原本的 `{{{...}}}` 原樣不動，軟體執行時會自動代入（儲存於本地 `.meta`）。預設 `showModel=true` 會於每首歌**第一句譯文尾端**即時加上模型標籤（如 `〔Gemini Helium〕`、`〔Gemini 4 Hydrogen〕`、`〔Gemini 3.5 Flash-Lite〕`、`〔Gemini 3.1 Flash-Lite〕`、`〔OpenRouter〕`、`〔Cloudflare Llama 3.3〕`、`〔Google 翻譯〕`），想隱藏可改為 `false`。更新模組或修改參數後，請在模組上點**`更新`**，並重新點選目前設定的**`使用配置`**（或重開 VPN 隧道）確保最新 MITM 主機與參數生效。

@@ -208,6 +208,7 @@ function runScript({
   loon = false,
   store = {},
   translateHandler,
+  nowFn,
   requestHeaders = { Authorization: "Bearer secret-spotify-token", Cookie: "sp_dc=secret" },
   url = "https://gew4-spclient.spotify.com/color-lyrics/v2/track/TRACK123SECRET",
 } = {}) {
@@ -245,7 +246,7 @@ function runScript({
       clearTimeout,
       Uint8Array,
       ArrayBuffer,
-      Date,
+      Date: nowFn ? { now: nowFn } : Date,
       Object,
       Array,
       Map,
@@ -1982,7 +1983,7 @@ async function runTests() {
           return {
             status: 400,
             body: JSON.stringify({
-              error: { message: "User location is not supported for API key " + geminiKey },
+              error: { message: "Model payload rejected for " + geminiKey },
             }),
           };
         }
@@ -1994,8 +1995,8 @@ async function runTests() {
         }
         if (req.provider === "gemini:gemini-3.5-flash-lite") {
           return {
-            status: 403,
-            body: JSON.stringify({ error: { message: "API key invalid" } }),
+            status: 404,
+            body: JSON.stringify({ error: { message: "model temporarily unavailable" } }),
           };
         }
         if (req.provider === "gemini:gemini-3.1-flash-lite") {
@@ -2030,11 +2031,11 @@ async function runTests() {
       "Test error\n測試錯誤",
     );
     const fbLog = res.logs.find((l) => l.includes("AI fallback to Google Translate")) || "";
-    assert.ok(fbLog.includes("HTTP 400: User location is not supported"), fbLog);
+    assert.ok(fbLog.includes("HTTP 400: Model payload rejected"), fbLog);
     assert.ok(fbLog.includes("[redacted]"), fbLog);
     assert.ok(!fbLog.includes(geminiKey), fbLog);
     assert.ok(fbLog.includes("HTTP 503: service overloaded"), fbLog);
-    assert.ok(fbLog.includes("HTTP 403: API key invalid"), fbLog);
+    assert.ok(fbLog.includes("HTTP 404: model temporarily unavailable"), fbLog);
     assert.ok(fbLog.includes("HTTP 429: daily neurons limit reached"), fbLog);
     const saved = JSON.parse(store.spotify_lyrics_ai_state_v1);
     assert.ok(saved.cooldowns["gemini:gemini-helium"] > Date.now());
@@ -2042,6 +2043,142 @@ async function runTests() {
     assert.ok(saved.cooldowns["gemini:gemini-3.5-flash-lite"] > Date.now());
     assert.ok(saved.cooldowns["gemini:gemini-3.1-flash-lite"] > Date.now());
     assert.ok(saved.cooldowns["cloudflare:@cf/meta/llama-3.3-70b-instruct-fp8-fast"] > Date.now());
+  });
+
+  await test("Gemini region/auth error (400 location/key or 401/403) fast-fails Gemini group straight to OpenRouter -> Cloudflare", async () => {
+    const store = {};
+    const geminiKey = "AIzaGEO_SECRET";
+    const openrouterKey = "sk-or-GEO";
+    const cfAccountId = "0123456789abcdef0123456789abcdef";
+    const cfToken = "cf_GEO";
+    const arg = { showModel: "true", geminiKey, openrouterKey, cfAccountId, cfToken };
+    const song1 = makeColorLyrics({ language: "en", lines: [makeLine(0, "Geo blocked")] });
+    const r1 = await runScript({
+      store,
+      body: song1,
+      argument: arg,
+      translateHandler: (req) => {
+        if (req.provider === "gemini:gemini-helium") {
+          return {
+            status: 400,
+            body: JSON.stringify({
+              error: { message: "User location is not supported for API key " + geminiKey },
+            }),
+          };
+        }
+        if (req.provider === "openrouter") {
+          return { status: 429, body: JSON.stringify({ error: { message: "rate limited" } }) };
+        }
+        assert.strictEqual(req.provider, "cloudflare");
+        return {
+          status: 200,
+          body: JSON.stringify({ choices: [{ message: { content: '{"t":["地區受限改走CF"]}' } }] }),
+        };
+      },
+    });
+    assert.deepStrictEqual(
+      r1.requests.map((r) => r.provider),
+      ["gemini:gemini-helium", "openrouter", "cloudflare"],
+    );
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(r1.result.body)).lines[0].words,
+      "Geo blocked\n地區受限改走CF  〔Cloudflare Llama 3.3〕",
+    );
+    assert.ok(r1.logs.every((l) => !l.includes(geminiKey)), r1.logs.join("\n"));
+    const saved = JSON.parse(store.spotify_lyrics_ai_state_v1);
+    const minCd = Date.now() + 5 * 60 * 1000;
+    assert.ok(saved.cooldowns["gemini:gemini-helium"] > minCd);
+    assert.ok(saved.cooldowns["gemini:gemini-4-hydrogen"] > minCd);
+    assert.ok(saved.cooldowns["gemini:gemini-3.5-flash-lite"] > minCd);
+    assert.ok(saved.cooldowns["gemini:gemini-3.1-flash-lite"] > minCd);
+
+    const song2 = makeColorLyrics({ language: "en", lines: [makeLine(0, "Next geo song")] });
+    const r2 = await runScript({
+      store,
+      body: song2,
+      argument: arg,
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "cloudflare");
+        return {
+          status: 200,
+          body: JSON.stringify({ choices: [{ message: { content: '{"t":["第二首走CF"]}' } }] }),
+        };
+      },
+    });
+    assert.deepStrictEqual(r2.requests.map((r) => r.provider), ["cloudflare"]);
+
+    const rAuth = await runScript({
+      store: {},
+      body: song1,
+      argument: { showModel: "true", geminiKey: "AIzaBADKEY", openrouterKey },
+      translateHandler: (req) => {
+        if (req.provider === "gemini:gemini-helium") {
+          return { status: 403, body: JSON.stringify({ error: { message: "API key invalid" } }) };
+        }
+        assert.strictEqual(req.provider, "openrouter");
+        return {
+          status: 200,
+          body: JSON.stringify({ choices: [{ message: { content: '{"t":["改走OpenRouter"]}' } }] }),
+        };
+      },
+    });
+    assert.deepStrictEqual(rAuth.requests.map((r) => r.provider), ["gemini:gemini-helium", "openrouter"]);
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(rAuth.result.body)).lines[0].words,
+      "Geo blocked\n改走OpenRouter  〔OpenRouter〕",
+    );
+  });
+
+  await test("Tier-reserved AI budget prevents stalling Gemini from starving OpenRouter and Cloudflare", async () => {
+    const store = {};
+    let fakeNow = 1_700_000_000_000;
+    const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "Budget cascade")] });
+    const res = await runScript({
+      loon: true,
+      store,
+      body: song,
+      nowFn: () => fakeNow,
+      argument: {
+        showModel: "true",
+        geminiKey: "AIzaSLOW",
+        openrouterKey: "sk-or-SLOW",
+        cfAccountId: "0123456789abcdef0123456789abcdef",
+        cfToken: "cf_FAST",
+      },
+      translateHandler: (req) => {
+        if (req.provider === "gemini:gemini-helium") {
+          assert.strictEqual(req.timeout, 5000);
+          fakeNow += 5000;
+          return new Error("request timeout");
+        }
+        if (req.provider === "openrouter") {
+          assert.strictEqual(req.timeout, 2800);
+          fakeNow += 2800;
+          return new Error("request timeout");
+        }
+        assert.strictEqual(req.provider, "cloudflare");
+        assert.strictEqual(req.timeout, 2500);
+        return {
+          status: 200,
+          body: JSON.stringify({ choices: [{ message: { content: '{"t":["保底預算成功"]}' } }] }),
+        };
+      },
+    });
+    assert.deepStrictEqual(
+      res.requests.map((r) => r.provider),
+      ["gemini:gemini-helium", "openrouter", "cloudflare"],
+    );
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(res.result.body)).lines[0].words,
+      "Budget cascade\n保底預算成功  〔Cloudflare Llama 3.3〕",
+    );
+    const saved = JSON.parse(store.spotify_lyrics_ai_state_v1);
+    assert.ok(saved.cooldowns["gemini:gemini-helium"] > fakeNow);
+    assert.ok(saved.cooldowns["openrouter:openrouter/free"] > fakeNow);
+    assert.strictEqual(saved.cooldowns["gemini:gemini-4-hydrogen"], undefined);
+    assert.strictEqual(saved.cooldowns["gemini:gemini-3.5-flash-lite"], undefined);
+    assert.strictEqual(saved.cooldowns["gemini:gemini-3.1-flash-lite"], undefined);
+    assert.strictEqual(saved.cooldowns["cloudflare:@cf/meta/llama-3.3-70b-instruct-fp8-fast"], undefined);
   });
 
   await test("showModel badge marks first translated line only, tracks cache provenance, and works in JSON mode", async () => {

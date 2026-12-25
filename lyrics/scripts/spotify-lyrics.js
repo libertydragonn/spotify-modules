@@ -23,7 +23,7 @@
  *   70% alignment coverage check, preferred-provider memory & 5-min failure cooldown, cold-start
  *   staggered hedging (450ms), local content-hashed translation cache (namespaced separately for
  *   AI vs MT, no track IDs/tokens/keys stored), and hard time budgets (3.2s pure Google Translate,
- *   11.5s with 2.5s Google reserve when AI keys are configured).
+ *   12.5s with 2.2s Google reserve and 2.5s per-downstream-tier reserve when AI keys are configured).
  * - Rewrites both LyricsLine (field 2) and preview_lines (field 17) in bilingual mode.
  * - Returns body-only via $done({ body }) / $done({ bodyBytes }) without mutating HTTP/2
  *   response headers (matching working Shadowrocket/Surge/Loon/Stash protobuf scripts).
@@ -60,9 +60,11 @@ const DEFAULT_SHOW_MODEL = false;
 const LANG_RE = /^[a-z]{2,3}(?:-[A-Za-z]{2,4}){0,2}$/;
 const MAX_TOTAL_MS = 3200;
 const MAX_REQ_MS = 1800;
-const AI_TOTAL_MS = 11500;
-const AI_GOOGLE_RESERVE_MS = 2500;
+const AI_TOTAL_MS = 12500;
+const AI_GOOGLE_RESERVE_MS = 2200;
 const AI_REQ_MS = 5000;
+const AI_TIER_RESERVE_MS = 2500;
+const AI_MIN_TIER_ATTEMPT_MS = 800;
 const HEDGE_DELAY_MS = 450;
 const MIN_REMAINING_MS = 250;
 const MAX_PARALLEL_BATCHES = 4;
@@ -1893,6 +1895,35 @@ function extractHttpErrorDetail(bodyText, aiConfig) {
   return detail;
 }
 
+function countDownstreamAvailableTiers(aiProviders, currentIndex, aiState, now) {
+  const currentType = aiProviders[currentIndex].type;
+  const seen = Object.create(null);
+  let count = 0;
+  for (let j = currentIndex + 1; j < aiProviders.length; j++) {
+    const p = aiProviders[j];
+    if (p.type === currentType || seen[p.type]) continue;
+    const exp = aiState.cooldowns[p.name];
+    if (typeof exp === "number" && exp > now) continue;
+    seen[p.type] = true;
+    count++;
+  }
+  return count;
+}
+
+function isProviderGroupFatalError(provider, status, msg) {
+  if (!provider || provider.type !== "gemini") return false;
+  if (status === 401 || status === 403) return true;
+  if (
+    status === 400 &&
+    /location is not supported|api key not valid|api_key_invalid|api key expired|api_key_expired|billing/i.test(
+      msg || "",
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
 async function translateLinesWithAi(uniqueLines, sourceLang, targetLang, aiConfig, aiProviders, aiDeadline) {
   const now = Date.now();
   const aiCacheKey = hashCacheKey(
@@ -1906,22 +1937,37 @@ async function translateLinesWithAi(uniqueLines, sourceLang, targetLang, aiConfi
   const aiState = loadAiState(now);
   const chunks = buildAiChunks(uniqueLines);
   const failures = [];
+  const skippedGroups = Object.create(null);
+  const initialAiBudget = Math.max(0, aiDeadline - now);
+  const tierReserveUnit = Math.min(AI_TIER_RESERVE_MS, Math.floor(initialAiBudget / 3));
+  const minTierAttemptMs = Math.max(MIN_REMAINING_MS, Math.min(AI_MIN_TIER_ATTEMPT_MS, tierReserveUnit));
 
   for (let i = 0; i < aiProviders.length; i++) {
     const provider = aiProviders[i];
+    if (skippedGroups[provider.type]) continue;
+    const nowCheck = Date.now();
     const exp = aiState.cooldowns[provider.name];
-    if (typeof exp === "number" && exp > Date.now()) {
+    if (typeof exp === "number" && exp > nowCheck) {
       failures.push(provider.name + ": cooldown");
       continue;
     }
-    if (aiDeadline - Date.now() < MIN_REMAINING_MS) {
+    if (aiDeadline - nowCheck < MIN_REMAINING_MS) {
       failures.push("AI budget exceeded");
       break;
+    }
+    const downstreamTiers = countDownstreamAvailableTiers(aiProviders, i, aiState, nowCheck);
+    const tierDeadline =
+      downstreamTiers > 0
+        ? Math.max(nowCheck, aiDeadline - downstreamTiers * tierReserveUnit)
+        : aiDeadline;
+    if (downstreamTiers > 0 && tierDeadline - nowCheck < minTierAttemptMs) {
+      failures.push(provider.name + ": tier budget reserved");
+      continue;
     }
     const providerMap = new Map();
     try {
       for (let c = 0; c < chunks.length; c++) {
-        const chunkMap = await runAiChunk(provider, chunks[c], sourceLang, targetLang, aiConfig, aiDeadline);
+        const chunkMap = await runAiChunk(provider, chunks[c], sourceLang, targetLang, aiConfig, tierDeadline);
         mergeMap(chunkMap, providerMap);
       }
       delete aiState.cooldowns[provider.name];
@@ -1944,16 +1990,26 @@ async function translateLinesWithAi(uniqueLines, sourceLang, targetLang, aiConfi
       failures.push(provider.name + ": " + msg);
       if (!e || !e.noCooldown) {
         const status = e && e.status;
-        const isDailyQuota = status === 429 && /per\s*day|perday|daily|rpd|day\s*limit/i.test(msg);
-        const cd =
-          status === 401 || status === 403
-            ? AI_AUTH_COOLDOWN_MS
-            : isDailyQuota
-              ? AI_DAILY_COOLDOWN_MS
-              : status === 429
-                ? AI_COOLDOWN_MS
-                : AI_ERR_COOLDOWN_MS;
-        aiState.cooldowns[provider.name] = Date.now() + cd;
+        if (isProviderGroupFatalError(provider, status, msg)) {
+          const cdUntil = Date.now() + AI_AUTH_COOLDOWN_MS;
+          for (let j = 0; j < aiProviders.length; j++) {
+            if (aiProviders[j].type === provider.type) {
+              aiState.cooldowns[aiProviders[j].name] = cdUntil;
+            }
+          }
+          skippedGroups[provider.type] = true;
+        } else {
+          const isDailyQuota = status === 429 && /per\s*day|perday|daily|rpd|day\s*limit/i.test(msg);
+          const cd =
+            status === 401 || status === 402 || status === 403
+              ? AI_AUTH_COOLDOWN_MS
+              : isDailyQuota
+                ? AI_DAILY_COOLDOWN_MS
+                : status === 429
+                  ? AI_COOLDOWN_MS
+                  : AI_ERR_COOLDOWN_MS;
+          aiState.cooldowns[provider.name] = Date.now() + cd;
+        }
       }
     }
   }
