@@ -44,7 +44,15 @@
 > 3. **Cloudflare Workers AI（`cfAccountId` + `cfToken`）**：`@cf/meta/llama-3.3-70b-instruct-fp8-fast`（需兩者同時填寫；免費層每日 10,000 Neurons，啟用 `options.rejectIfBusy: true` 快速失敗不排隊）。
 > 4. **免費 Google 翻譯保底**：上述 AI 全部失敗、冷卻中或留空時自動退回（純 Google 模式硬超時預算 `3.2s`；啟用 AI 時總預算 `9.0s`，並保留 `2.2s` 給 Google 翻譯保底）。
 >
-> - **設定方式**：Surge / Shadowrocket / Loon / Stash 直接在模組參數填入 `geminiKey`、`openrouterKey`、`cfAccountId`、`cfToken`（亦可進階覆寫 `geminiModel`、`openrouterModel`、`cfModel`）；Quantumult X 請在 `$prefs` 寫入對應鍵名 `spotify_lyrics_gemini_key`、`spotify_lyrics_openrouter_key`、`spotify_lyrics_cf_account_id`、`spotify_lyrics_cf_token`（可選 `spotify_lyrics_gemini_model`、`spotify_lyrics_openrouter_model`、`spotify_lyrics_cf_model`）。
+> - **設定方式**：
+>   - **Shadowrocket / Surge（推薦，更新模組不會遺失 Key）**：打開 `配置` → `模組` → 點擊 `Spotify 歌詞翻譯（Google / AI）` → **`編輯參數`**，在 `geminiKey`、`openrouterKey`、`cfAccountId`、`cfToken` 欄位**直接貼上純金鑰**（**不要**加 `{{{ }}}`、不要加引號、不要有前後空白；不用的欄位留空），並保持 `[Script]` 裡原本的 `{{{...}}}` 原樣不動，軟體執行時會自動代入（儲存於本地 `.meta`）。
+>   - **手動編輯 `[Script]` 純文本（不推薦，更新模組會覆蓋）**：必須將整個 `{{{...}}}` **連同三個大括號一起替換成純金鑰**。若誤包 `{{{ }}}`，腳本會將其判定為未填寫的佔位符而直接忽略：
+>     - ✅ 正確：`argument=lang=zh-TW&mode=bilingual&geminiKey=AIzaSy你的Key&openrouterKey=sk-or-v1-你的Key&cfAccountId=&cfToken=`
+>     - ❌ 錯誤：`argument=lang=zh-TW&mode=bilingual&geminiKey={{{AIzaSy你的Key}}}&...`
+>   - **Loon / Stash / Quantumult X**：Loon 與 Stash 直接在模組參數填入對應欄位（皆可進階覆寫 `geminiModel`、`openrouterModel`、`cfModel`）；Quantumult X 請在 `$prefs` 寫入對應鍵名 `spotify_lyrics_gemini_key`、`spotify_lyrics_openrouter_key`、`spotify_lyrics_cf_account_id`、`spotify_lyrics_cf_token`（可選 `spotify_lyrics_gemini_model`、`spotify_lyrics_openrouter_model`、`spotify_lyrics_cf_model`）。
+> - **如何確認 AI 已生效**：開啟一首未快取的外語歌並查看代理日誌中 `spotify-lyrics:` 開頭的記錄：
+>   - 出現 `via gemini:gemini-helium`（或 `gemini-3.5-flash-lite` / `openrouter:...` / `cloudflare:...`）＝ **AI 已成功生效**。
+>   - 直接出現 `via android-at` 且前面沒有 `AI fallback` ＝ **未讀到 Key**（請檢查是否誤包了 `{{{ }}}` 或尚未儲存）。
 > - **快取與冷卻隔離**：AI 與 Google 翻譯使用各自獨立的本機雜湊快取命名空間，填入 Key 後不會吃到舊的 Google 機翻快取；API 金鑰僅透過 HTTP 標頭傳送給各自官方主機，**不會**放入 URL、日誌或本機快取。
 
 > **顯示模式（`mode`）與相容性**：
