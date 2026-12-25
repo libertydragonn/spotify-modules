@@ -5,12 +5,24 @@
 ## 使用前提
 
 > [!IMPORTANT]
-> **必須開啟 MITM HTTPS 解密，並連接代理節點才能使用。**
+> **僅支援 iOS / iPadOS（不支援 Android、Windows、macOS 或網頁版 Spotify），且必須開啟 MITM HTTPS 解密並連接代理節點才能使用。**
 >
 > 1. **開啟 MITM（HTTPS 解密）**：請先在代理工具（Surge / Shadowrocket / Loon / Quantumult X / Stash）中開啟 MITM，並**安裝且信任對應的 CA 憑證**，模組才會生效。模組已自動將解密主機範圍收緊為 `spclient.wg.spotify.com` 與 `*-spclient.spotify.com`。
 > 2. **連接代理節點（如 VLESS 等協定）**：流量須透過代理節點與 MITM 處理才會生效，請先連接可用的 **VLESS** 等協定節點；如需自建節點，可於 VPS 使用 [3x-ui](https://github.com/MHSanaei/3x-ui) 等面板架設。
 
 > **重要提醒**：`full`（完整去廣告版）與 `lite`（輕量版）會攔截相同的 `bootstrap` 與 `customize` 端點，**請擇一啟用，勿同時開啟**。若你的帳號本身為**正版 Spotify Premium，通常不需啟用 `full` / `lite`**；兩套模組皆已內建真實 Premium 偵測並自動放行，避免覆寫 Spotify 9.2.x 新版原生功能（例如官方 `文A 翻譯`）。免費帳號啟用後建議重新登入 Spotify 以套用設定，音質無法設為「超高」。
+
+### 支援平台與代理用戶端（僅限 iOS / iPadOS）
+
+本倉庫僅支援 **iOS / iPadOS** 平台上的 Spotify App（不支援 Android、Windows、macOS 或網頁版），且下列 App 皆需於非中國大陸區 Apple App Store 下載：
+
+| 代理用戶端 | 支援格式與模組 | App Store 連結 |
+| :--- | :--- | :--- |
+| Shadowrocket | `.module`（`full` / `lite` / `lyrics`） | [App Store](https://apps.apple.com/app/id932747118) |
+| Surge | `.module`（`full` / `lite` / `lyrics`） | [App Store](https://apps.apple.com/app/id1442620678) |
+| Loon | `.lpx` / `.plugin`（`full` / `lite` / `lyrics`） | [App Store](https://apps.apple.com/app/id1373567447) |
+| Quantumult X | `.conf`（`lite` / `lyrics`） | [App Store](https://apps.apple.com/app/id1443988620) |
+| Stash | `.stoverride`（`lite` / `lyrics`） | [App Store](https://apps.apple.com/app/id1596063349) |
 
 ## 訂閱連結
 
