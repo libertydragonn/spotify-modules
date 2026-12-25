@@ -15,7 +15,8 @@
  *     3. Cloudflare Workers AI free (cfAccountId + cfToken): @cf/meta/llama-3.3-70b-instruct-fp8-fast
  *     4. Free Google Translate fallback: android-at POST -> ios-it -> dict-chrome-ex -> gtx
  * - Optional showModel flag appends a compact model badge (e.g. 〔Gemini Helium〕) to the first
- *   translated lyric line only (no duplication on repeated lines or preview_lines).
+ *   translated lyric line only (no duplication on repeated lines or preview_lines). Optional cache
+ *   flag (default true; false disables and clears spotify_lyrics_cache_v1).
  * - Multi-endpoint Google Translate fallback chain preferring full-song context first
  *   (single-shot POST on android-at; compact parallel GET batches otherwise), explicit sl=<sourceLang>
  *   (smart Latin fallback for ja/ko), official alternatives reuse (embed official zh-Hant directly
@@ -23,7 +24,7 @@
  *   70% alignment coverage check, preferred-provider memory & 5-min failure cooldown, cold-start
  *   staggered hedging (450ms), local content-hashed translation cache (namespaced separately for
  *   AI vs MT, no track IDs/tokens/keys stored), and hard time budgets (3.2s pure Google Translate,
- *   12.5s with 2.2s Google reserve and 2.5s per-downstream-tier reserve when AI keys are configured).
+ *   23s with 2.5s Google reserve and 6s per-downstream-tier reserve when AI keys are configured).
  * - Rewrites both LyricsLine (field 2) and preview_lines (field 17) in bilingual mode.
  * - Returns body-only via $done({ body }) / $done({ bodyBytes }) without mutating HTTP/2
  *   response headers (matching working Shadowrocket/Surge/Loon/Stash protobuf scripts).
@@ -57,14 +58,15 @@
 const DEFAULT_LANG = "zh-TW";
 const DEFAULT_MODE = "bilingual";
 const DEFAULT_SHOW_MODEL = false;
+const DEFAULT_CACHE = true;
 const LANG_RE = /^[a-z]{2,3}(?:-[A-Za-z]{2,4}){0,2}$/;
 const MAX_TOTAL_MS = 3200;
 const MAX_REQ_MS = 1800;
-const AI_TOTAL_MS = 12500;
-const AI_GOOGLE_RESERVE_MS = 2200;
-const AI_REQ_MS = 5000;
-const AI_TIER_RESERVE_MS = 2500;
-const AI_MIN_TIER_ATTEMPT_MS = 800;
+const AI_TOTAL_MS = 23000;
+const AI_GOOGLE_RESERVE_MS = 2500;
+const AI_REQ_MS = 7000;
+const AI_TIER_RESERVE_MS = 6000;
+const AI_MIN_TIER_ATTEMPT_MS = 2500;
 const HEDGE_DELAY_MS = 450;
 const MIN_REMAINING_MS = 250;
 const MAX_PARALLEL_BATCHES = 4;
@@ -651,6 +653,15 @@ function resolveShowModel() {
   return DEFAULT_SHOW_MODEL;
 }
 
+function resolveCacheEnabled() {
+  const fromArg = readRawArgument("cache");
+  const raw = fromArg ? fromArg : readStore("spotify_lyrics_cache");
+  const lower = stripOuterQuotes(String(raw || "")).toLowerCase();
+  if (lower === "false" || lower === "0" || lower === "no" || lower === "off" || lower === "none") return false;
+  if (lower === "true" || lower === "1" || lower === "yes" || lower === "on") return true;
+  return DEFAULT_CACHE;
+}
+
 function resolveAiConfig() {
   const rawGeminiModel = readConfigSecret("geminiModel", "spotify_lyrics_gemini_model");
   const rawOpenRouterModel = readConfigSecret("openrouterModel", "spotify_lyrics_openrouter_model");
@@ -1148,6 +1159,11 @@ function writeLyricsCache(cacheKey, uniqueLines, transMap, now, providerName) {
   writeStore(CACHE_STORE_KEY, JSON.stringify(all));
 }
 
+function clearLyricsCacheIfPresent() {
+  const existing = readStore(CACHE_STORE_KEY);
+  if (existing) writeStore(CACHE_STORE_KEY, "");
+}
+
 function mapJoinedOrPairs(joined, pairs, batch, transMap) {
   const split = joined.split(/\r?\n/);
   if (split.length === batch.length) {
@@ -1461,10 +1477,11 @@ function mergeMap(src, dst) {
   });
 }
 
-async function translateLines(uniqueLines, sourceLang, googleLang, deadline) {
+async function translateLines(uniqueLines, sourceLang, googleLang, deadline, cacheEnabled) {
   const now = Date.now();
+  const useCache = cacheEnabled !== false;
   const cacheKey = hashCacheKey("mt\0" + googleSourceLang(sourceLang) + "\0" + googleLang + "\0" + uniqueLines.join("\n"));
-  const cached = readLyricsCache(cacheKey, uniqueLines, now);
+  const cached = useCache ? readLyricsCache(cacheKey, uniqueLines, now) : null;
   if (cached) {
     return { transMap: cached.transMap, providerName: "cache", cachedBy: cached.by, batchCount: 0 };
   }
@@ -1497,7 +1514,7 @@ async function translateLines(uniqueLines, sourceLang, googleLang, deadline) {
       }
       if (transMap.get(uniqueLines[i]) !== uniqueLines[i]) changed = true;
     }
-    if (complete && changed) {
+    if (useCache && complete && changed) {
       writeLyricsCache(cacheKey, uniqueLines, transMap, Date.now(), providerName);
     }
     return { transMap, providerName, cachedBy: "", batchCount };
@@ -1924,12 +1941,21 @@ function isProviderGroupFatalError(provider, status, msg) {
   return false;
 }
 
-async function translateLinesWithAi(uniqueLines, sourceLang, targetLang, aiConfig, aiProviders, aiDeadline) {
+async function translateLinesWithAi(
+  uniqueLines,
+  sourceLang,
+  targetLang,
+  aiConfig,
+  aiProviders,
+  aiDeadline,
+  cacheEnabled,
+) {
   const now = Date.now();
+  const useCache = cacheEnabled !== false;
   const aiCacheKey = hashCacheKey(
     "ai\0" + googleSourceLang(sourceLang) + "\0" + canonicalLang(targetLang) + "\0" + uniqueLines.join("\n"),
   );
-  const cached = readLyricsCache(aiCacheKey, uniqueLines, now);
+  const cached = useCache ? readLyricsCache(aiCacheKey, uniqueLines, now) : null;
   if (cached) {
     return { transMap: cached.transMap, providerName: "cache(ai)", cachedBy: cached.by, batchCount: 0 };
   }
@@ -1981,7 +2007,7 @@ async function translateLinesWithAi(uniqueLines, sourceLang, targetLang, aiConfi
         }
         if (providerMap.get(uniqueLines[k]) !== uniqueLines[k]) changed = true;
       }
-      if (complete && changed) {
+      if (useCache && complete && changed) {
         writeLyricsCache(aiCacheKey, uniqueLines, providerMap, Date.now(), provider.name);
       }
       return { transMap: providerMap, providerName: provider.name, cachedBy: "", batchCount: chunks.length };
@@ -2046,6 +2072,7 @@ async function resolveTranslatedLines(
   aiConfig,
   aiProviders,
   deadline,
+  cacheEnabled,
 ) {
   const targetCanonical = canonicalLang(targetLang);
   const altLanguages = (Array.isArray(alternatives) ? alternatives : []).map(function (alt) {
@@ -2090,7 +2117,7 @@ async function resolveTranslatedLines(
     const oppUnique = collectUniqueLines(oppAlt.lines);
     if (oppUnique.length > 0 && canTranslateAny(oppUnique)) {
       try {
-        const conv = await translateLines(oppUnique, opp.googleSource, googleLang, deadline);
+        const conv = await translateLines(oppUnique, opp.googleSource, googleLang, deadline, cacheEnabled);
         const convLines = originalLines.map(function (orig, i) {
           const srcLine = String(oppAlt.lines[i] || "");
           const srcKey = srcLine.trim();
@@ -2135,6 +2162,7 @@ async function resolveTranslatedLines(
         aiConfig,
         aiProviders,
         aiDeadline,
+        cacheEnabled,
       );
       const aiLines = originalLines.map(function (w) {
         const key = String(w || "").trim();
@@ -2161,7 +2189,7 @@ async function resolveTranslatedLines(
     }
   }
 
-  const translated = await translateLines(unique, sourceLang, googleLang, deadline);
+  const translated = await translateLines(unique, sourceLang, googleLang, deadline, cacheEnabled);
   const translatedLines = originalLines.map(function (w) {
     const key = String(w || "").trim();
     const cand = translated.transMap.has(key) ? translated.transMap.get(key) : w;
@@ -2202,6 +2230,7 @@ function formatSummary(
   googleLang,
   mode,
   aiProviders,
+  cacheEnabled,
 ) {
   let msg =
     "spotify-lyrics: format=" +
@@ -2228,7 +2257,19 @@ function formatSummary(
           .join(",") +
         "]"
       : "none";
-  return msg + " target=" + targetLang + " (" + spotifyLang + "/" + googleLang + ") ai=" + aiList;
+  return (
+    msg +
+    " target=" +
+    targetLang +
+    " (" +
+    spotifyLang +
+    "/" +
+    googleLang +
+    ") ai=" +
+    aiList +
+    " cache=" +
+    (cacheEnabled === false ? "off" : "on")
+  );
 }
 
 function formatModelBadge(providerName, cachedBy, sourceNote) {
@@ -2301,6 +2342,8 @@ async function main() {
   const targetLang = resolveTargetLang();
   const mode = resolveMode();
   const showModel = resolveShowModel();
+  const cacheEnabled = resolveCacheEnabled();
+  if (!cacheEnabled) clearLyricsCacheIfPresent();
   const aiConfig = resolveAiConfig();
   lastAiConfig = aiConfig;
   const aiProviders = buildAiProviders(aiConfig);
@@ -2351,6 +2394,7 @@ async function main() {
         googleLang,
         mode,
         aiProviders,
+        cacheEnabled,
       ),
     );
     if (aiWarnings.length > 0) {
@@ -2377,6 +2421,7 @@ async function main() {
       aiConfig,
       aiProviders,
       deadline,
+      cacheEnabled,
     );
     if (resolved.skip) {
       if (resolved.reason !== "no translatable lines") {
@@ -2462,6 +2507,7 @@ async function main() {
       googleLang,
       mode,
       aiProviders,
+      cacheEnabled,
     ),
   );
   if (aiWarnings.length > 0) {
@@ -2485,6 +2531,7 @@ async function main() {
     aiConfig,
     aiProviders,
     deadline,
+    cacheEnabled,
   );
   if (resolved.skip) {
     if (resolved.reason !== "no translatable lines") {

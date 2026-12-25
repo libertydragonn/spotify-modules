@@ -2147,17 +2147,17 @@ async function runTests() {
       },
       translateHandler: (req) => {
         if (req.provider === "gemini:gemini-helium") {
-          assert.strictEqual(req.timeout, 5000);
-          fakeNow += 5000;
+          assert.strictEqual(req.timeout, 7000);
+          fakeNow += 7000;
           return new Error("request timeout");
         }
         if (req.provider === "openrouter") {
-          assert.strictEqual(req.timeout, 2800);
-          fakeNow += 2800;
+          assert.strictEqual(req.timeout, 7000);
+          fakeNow += 7000;
           return new Error("request timeout");
         }
         assert.strictEqual(req.provider, "cloudflare");
-        assert.strictEqual(req.timeout, 2500);
+        assert.strictEqual(req.timeout, 6500);
         return {
           status: 200,
           body: JSON.stringify({ choices: [{ message: { content: '{"t":["保底預算成功"]}' } }] }),
@@ -2179,6 +2179,66 @@ async function runTests() {
     assert.strictEqual(saved.cooldowns["gemini:gemini-3.5-flash-lite"], undefined);
     assert.strictEqual(saved.cooldowns["gemini:gemini-3.1-flash-lite"], undefined);
     assert.strictEqual(saved.cooldowns["cloudflare:@cf/meta/llama-3.3-70b-instruct-fp8-fast"], undefined);
+  });
+
+  await test("cache=false disables AI and Google Translate caching and automatically clears existing spotify_lyrics_cache_v1", async () => {
+    const store = {};
+    const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "No cache please")] });
+
+    // Seed Google Translate cache with default cache=true
+    const mt1 = await runScript({ store, body: song });
+    assert.strictEqual(mt1.requests.length, 1);
+    assert.ok(store.spotify_lyrics_cache_v1 && store.spotify_lyrics_cache_v1.length > 0);
+    assert.ok(mt1.logs.some((l) => l.includes("cache=on")), mt1.logs.join("\n"));
+
+    // Second run hits cache
+    const mtCached = await runScript({ store, body: song });
+    assert.strictEqual(mtCached.requests.length, 0);
+
+    // cache=false bypasses cache, clears existing store entry, and does not write back
+    const mtOff = await runScript({
+      store,
+      body: song,
+      argument: "lang=zh-TW&mode=bilingual&cache=false",
+    });
+    assert.strictEqual(mtOff.requests.length, 1);
+    assert.strictEqual(store.spotify_lyrics_cache_v1, "");
+    assert.ok(mtOff.logs.some((l) => l.includes("cache=off")), mtOff.logs.join("\n"));
+
+    // AI calls with cache=false hit Gemini on both runs and keep cache empty
+    const geminiHandler = () => ({
+      status: 200,
+      body: JSON.stringify({
+        candidates: [{ content: { parts: [{ text: JSON.stringify({ t: ["不快取測試"] }) }] } }],
+      }),
+    });
+    const ai1 = await runScript({
+      store,
+      body: song,
+      argument: { geminiKey: "AIzaNOCACHE", cache: "false" },
+      translateHandler: geminiHandler,
+    });
+    assert.deepStrictEqual(ai1.requests.map((r) => r.provider), ["gemini:gemini-helium"]);
+    assert.strictEqual(store.spotify_lyrics_cache_v1, "");
+
+    const ai2 = await runScript({
+      store,
+      body: song,
+      argument: { geminiKey: "AIzaNOCACHE", cache: "false" },
+      translateHandler: geminiHandler,
+    });
+    assert.deepStrictEqual(ai2.requests.map((r) => r.provider), ["gemini:gemini-helium"]);
+    assert.strictEqual(store.spotify_lyrics_cache_v1, "");
+
+    // Quantumult X $prefs key spotify_lyrics_cache=false also disables and clears cache
+    const qxStore = {
+      spotify_lyrics_cache_v1: '{"stale":{"at":1,"lines":["old"],"by":"android-at"}}',
+      spotify_lyrics_cache: "false",
+    };
+    const qxRes = await runScript({ quanX: true, store: qxStore, body: song });
+    assert.strictEqual(qxRes.requests.length, 1);
+    assert.strictEqual(qxStore.spotify_lyrics_cache_v1, "");
+    assert.ok(qxRes.logs.some((l) => l.includes("cache=off")), qxRes.logs.join("\n"));
   });
 
   await test("showModel badge marks first translated line only, tracks cache provenance, and works in JSON mode", async () => {

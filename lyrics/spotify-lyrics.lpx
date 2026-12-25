@@ -11,6 +11,7 @@
 lang = select,"zh-TW","zh-CN","en","ja","ko","fr","de","es",tag=Target language,desc=Target language code (default zh-TW)
 mode = select,"bilingual","native",tag=Display mode,desc=bilingual (inline original + translation, recommended for iOS Traditional Chinese) or native (Spotify translation menu)
 showModel = select,"true","false",tag=Show translation model,desc=Append the model badge (e.g. 〔Gemini Helium〕) to the first translated line
+cache = select,"true","false",tag=Enable translation cache,desc=Cache translated lyrics locally for 24h (set false to disable and clear existing script cache)
 geminiKey = input,"",tag=Gemini API Key (optional),desc=Google AI Studio API key (gemini-helium -> gemini-4-hydrogen -> gemini-3.5-flash-lite -> gemini-3.1-flash-lite). Leave blank to skip.
 openrouterKey = input,"",tag=OpenRouter API Key (optional),desc=OpenRouter API key using openrouter/free. Leave blank to skip.
 cfAccountId = input,"",tag=Cloudflare Account ID (optional),desc=Cloudflare Account ID (hex) for Workers AI fallback. Must be set with cfToken.
@@ -26,4 +27,4 @@ AND,((DOMAIN-SUFFIX, spotify.com), (PROTOCOL, QUIC)),REJECT
 hostname = spclient.spotify.com, spclient.wg.spotify.com, *-spclient.spotify.com, *-spclient.wg.spotify.com
 
 [Script]
-http-response ^https:\/\/(?:[\w-]+-)?spclient(?:\.wg)?\.spotify\.com(?::443)?\/color-lyrics\/v2\/(?:download\/)?track\/ script-path=https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/scripts/spotify-lyrics.js, requires-body=true, binary-body-mode=true, timeout=15, argument=[{lang},{mode},{showModel},{geminiKey},{openrouterKey},{cfAccountId},{cfToken}], tag=Spotify Lyrics Translate
+http-response ^https:\/\/(?:[\w-]+-)?spclient(?:\.wg)?\.spotify\.com(?::443)?\/color-lyrics\/v2\/(?:download\/)?track\/ script-path=https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/scripts/spotify-lyrics.js, requires-body=true, binary-body-mode=true, timeout=25, argument=[{lang},{mode},{showModel},{cache},{geminiKey},{openrouterKey},{cfAccountId},{cfToken}], tag=Spotify Lyrics Translate

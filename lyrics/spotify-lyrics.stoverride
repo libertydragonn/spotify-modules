@@ -13,8 +13,8 @@ http:
       type: response
       require-body: true
       binary-mode: true
-      timeout: 15
-      argument: lang=zh-TW&mode=bilingual&showModel=true&geminiKey=&openrouterKey=&cfAccountId=&cfToken=
+      timeout: 25
+      argument: lang=zh-TW&mode=bilingual&showModel=true&cache=true&geminiKey=&openrouterKey=&cfAccountId=&cfToken=
 
 script-providers:
   spotify_lyrics_translate:

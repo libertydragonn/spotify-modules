@@ -2,8 +2,8 @@
 #!desc=必須開啟 MITM HTTPS 解密（並安裝信任 CA 憑證）與可連線 Google 的代理節點才能使用。預設免 Key 使用 Google 翻譯；選填 API Key 後依序啟用 Google Gemini（gemini-helium → gemini-4-hydrogen → gemini-3.5-flash-lite → gemini-3.1-flash-lite）→ OpenRouter（openrouter/free）→ Cloudflare Workers AI，失敗自動退回免費 Google 翻譯。
 #!icon=https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/icons/spotify.png
 #!homepage=https://github.com/libertydragonn/spotify-modules
-#!arguments=lang:zh-TW,mode:bilingual,showModel:true,geminiKey:none,openrouterKey:none,cfAccountId:none,cfToken:none
-#!arguments-desc=lang: 目標翻譯語言代碼（預設 zh-TW，可改為 zh-CN、en、ja、ko 等）\nmode: 顯示模式，bilingual（預設，雙語內嵌「原文＋譯文」）或 native（原生翻譯選單）\nshowModel: 是否於第一句譯文尾端即時顯示翻譯模型標籤（true 預設開啟 / false 關閉）\ngeminiKey: （選填，留空或保持 none 則不啟用）Google AI Studio API Key，依序使用 gemini-helium → gemini-4-hydrogen → gemini-3.5-flash-lite → gemini-3.1-flash-lite\nopenrouterKey: （選填，留空或保持 none 則不啟用）OpenRouter API Key，使用 openrouter/free 免費路由\ncfAccountId: （選填，留空或保持 none 則不啟用）Cloudflare Account ID（需與 cfToken 同時填寫）\ncfToken: （選填，留空或保持 none 則不啟用）Cloudflare Workers AI API Token\n留空或保持 none 則完全免 Key 使用免費 Google 翻譯；可選順序為 Google Gemini → OpenRouter → Cloudflare → Google 翻譯
+#!arguments=lang:zh-TW,mode:bilingual,showModel:true,cache:true,geminiKey:none,openrouterKey:none,cfAccountId:none,cfToken:none
+#!arguments-desc=lang: 目標翻譯語言代碼（預設 zh-TW，可改為 zh-CN、en、ja、ko 等）\nmode: 顯示模式，bilingual（預設，雙語內嵌「原文＋譯文」）或 native（原生翻譯選單）\nshowModel: 是否於第一句譯文尾端即時顯示翻譯模型標籤（true 預設開啟 / false 關閉）\ncache: 是否啟用本機翻譯快取（true 預設開啟 / false 關閉並自動清除已儲存的本機翻譯快取）\ngeminiKey: （選填，留空或保持 none 則不啟用）Google AI Studio API Key，依序使用 gemini-helium → gemini-4-hydrogen → gemini-3.5-flash-lite → gemini-3.1-flash-lite\nopenrouterKey: （選填，留空或保持 none 則不啟用）OpenRouter API Key，使用 openrouter/free 免費路由\ncfAccountId: （選填，留空或保持 none 則不啟用）Cloudflare Account ID（需與 cfToken 同時填寫）\ncfToken: （選填，留空或保持 none 則不啟用）Cloudflare Workers AI API Token\n留空或保持 none 則完全免 Key 使用免費 Google 翻譯；可選順序為 Google Gemini → OpenRouter → Cloudflare → Google 翻譯
 
 [Rule]
 AND,((DOMAIN-SUFFIX,spotify.com),(PROTOCOL,QUIC)),REJECT
@@ -12,7 +12,7 @@ AND,((DOMAIN-SUFFIX,spotify.com),(PROTOCOL,QUIC)),REJECT
 http-request ^https:\/\/(?:[\w-]+-)?spclient(?:\.wg)?\.spotify\.com(?::443)?\/color-lyrics\/v2\/(?:download\/)?track\/ header-del if-none-match
 
 [Script]
-Spotify 歌詞翻譯 = type=http-response, pattern=^https:\/\/(?:[\w-]+-)?spclient(?:\.wg)?\.spotify\.com(?::443)?\/color-lyrics\/v2\/(?:download\/)?track\/, script-path=https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/scripts/spotify-lyrics.js, requires-body=true, binary-body-mode=true, max-size=2097152, timeout=15, argument="lang={{{lang}}}&mode={{{mode}}}&showModel={{{showModel}}}&geminiKey={{{geminiKey}}}&openrouterKey={{{openrouterKey}}}&cfAccountId={{{cfAccountId}}}&cfToken={{{cfToken}}}"
+Spotify 歌詞翻譯 = type=http-response, pattern=^https:\/\/(?:[\w-]+-)?spclient(?:\.wg)?\.spotify\.com(?::443)?\/color-lyrics\/v2\/(?:download\/)?track\/, script-path=https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/scripts/spotify-lyrics.js, requires-body=true, binary-body-mode=true, max-size=2097152, timeout=25, argument="lang={{{lang}}}&mode={{{mode}}}&showModel={{{showModel}}}&cache={{{cache}}}&geminiKey={{{geminiKey}}}&openrouterKey={{{openrouterKey}}}&cfAccountId={{{cfAccountId}}}&cfToken={{{cfToken}}}"
 
 [MITM]
 hostname = %APPEND% spclient.spotify.com, spclient.wg.spotify.com, *-spclient.spotify.com, *-spclient.wg.spotify.com
