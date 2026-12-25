@@ -95,7 +95,7 @@ const bootstrap = msg(
 );
 
 // --- shim -------------------------------------------------------------------------------------------
-function run(body, { url = "https://gue1-spclient.spotify.com/bootstrap/v1/bootstrap", method = "POST", status = 200, ua = "Spotify/9.1.98 iOS/26.1 (iPhone16,1)" } = {}) {
+function run(body, { url = "https://gue1-spclient.spotify.com/bootstrap/v1/bootstrap", method = "POST", status = 200, ua = "Spotify/9.1.98 iOS/26.1 (iPhone16,1)", store } = {}) {
   let result;
   const logs = [];
   const sandbox = {
@@ -105,6 +105,12 @@ function run(body, { url = "https://gue1-spclient.spotify.com/bootstrap/v1/boots
     console: { log: (line) => logs.push(line) },
     Uint8Array, ArrayBuffer, Date, Math, Number, String, Object, RegExp, Error,
   };
+  if (store) {
+    sandbox.$persistentStore = {
+      read: (k) => (store[k] !== undefined ? store[k] : null),
+      write: (v, k) => { store[k] = String(v); return true; },
+    };
+  }
   vm.runInNewContext(SCRIPT, sandbox, { filename: "spot-proto-ev3.js" });
   assert.ok(result !== undefined, "$done() must always be called");
   return { result, logs };
@@ -255,10 +261,66 @@ test("unknown layouts of the new endpoints pass through with a diagnostic line",
   assert.ok(r2.logs.some((l) => /attributes have an unknown layout/.test(l)), r2.logs.join("\n"));
 });
 
-test("the output decodes with the same structure when fed back in", () => {
+test("the output is deterministic on free input and passes through when patched premium is fed back in", () => {
   const first = decodeOutput(run(bootstrap).result);
-  const second = decodeOutput(run(first).result);
-  assert.strictEqual(first.length, second.length, "idempotent on the size");
+  const again = decodeOutput(run(bootstrap).result);
+  assert.strictEqual(first.length, again.length, "deterministic output size");
+  const fedBack = run(first);
+  assert.deepStrictEqual(Object.keys(fedBack.result), [], "real premium output passes through untouched");
+  assert.ok(fedBack.logs.some((l) => /real premium account detected/.test(l)), fedBack.logs.join("\n"));
+});
+
+test("real premium account passes through bootstrap, customize, attributes, and subsequent configuration", () => {
+  const store = {};
+  const premAttrs = msg(
+    attribute("type", "premium"),
+    attribute("catalogue", "premium"),
+    attribute("ads", false),
+    attribute("offline", true),
+  );
+  const premUcs = msg(ld(1, ld(1, configuration)), ld(3, premAttrs), vi(5, 1762000000001));
+  const premCust = ld(1, premUcs);
+  const premBoot = ld(2, ld(1, ld(1, premCust)));
+
+  // Real premium bootstrap sets flag and passes through
+  const rBoot = run(premBoot, { store });
+  assert.deepStrictEqual(Object.keys(rBoot.result), []);
+  assert.strictEqual(store.spotify_proto_real_premium, "1");
+
+  // Subsequent remote-config-resolver configuration skips patching for real premium
+  const rConf = run(ld(1, configuration), { url: "https://gew4-spclient.spotify.com:443/remote-config-resolver/v3/configuration", store });
+  assert.deepStrictEqual(Object.keys(rConf.result), []);
+  assert.ok(rConf.logs.some((l) => /skipped for real premium account/.test(l)), rConf.logs.join("\n"));
+
+  // Real premium customize and nebula attributes also pass through
+  const rCust = run(premCust, { url: "https://spclient.wg.spotify.com/user-customization-service/v1/customize", store });
+  assert.deepStrictEqual(Object.keys(rCust.result), []);
+  const rAttr = run(premAttrs, { url: "https://gew4-spclient.spotify.com:443/nebula/v1/configuration/attributes", method: "GET", store });
+  assert.deepStrictEqual(Object.keys(rAttr.result), []);
+
+  // Free-tier bootstrap resets the flag and resumes patching configuration
+  const rFreeBoot = run(bootstrap, { store });
+  assert.strictEqual(store.spotify_proto_real_premium, "0");
+  assert.strictEqual(readUcs(one(fields(one(fields(one(fields(one(fields(decodeOutput(rFreeBoot.result)), 2).payload), 1).payload), 1).payload), 1).payload).attributes.type, "premium");
+  const rFreeConf = run(ld(1, configuration), { url: "https://gew4-spclient.spotify.com:443/remote-config-resolver/v3/configuration", store });
+  assert.ok(fields(one(fields(decodeOutput(rFreeConf.result)), 1).payload).filter((f) => f.no === 3).length > 1000);
+});
+
+test("live Spotify 9.2.x lyrics and translation flags are preserved on free accounts while RULES still apply", () => {
+  const liveConf = msg(
+    configuration,
+    assigned("ios-feature-lyrics", "enable_lyrics_translation", true),
+    assigned("ios-lyrics-translation", "provider", "musixmatch"),
+    assigned("ios-feature-lyrics", "enable_lyrics_share", false),
+  );
+  const liveUcs = msg(ld(1, ld(1, liveConf)), ld(3, attributes));
+  const liveBoot = ld(2, ld(1, ld(1, ld(1, liveUcs))));
+  const out = decodeOutput(run(liveBoot, { ua: "Spotify/9.2.10 iOS/27.3.1" }).result);
+  const customizeOut = one(fields(one(fields(one(fields(out), 2).payload), 1).payload), 1).payload;
+  const k = byKey(readUcs(one(fields(customizeOut), 1).payload).values);
+  assert.strictEqual(k["ios-feature-lyrics.enable_lyrics_translation"].bool, true, "live lyrics flag kept");
+  assert.strictEqual(k["ios-lyrics-translation.provider"].enum, "musixmatch", "live translation scope kept");
+  assert.strictEqual(k["ios-feature-lyrics.enable_lyrics_share"].bool, true, "explicit RULES still apply");
 });
 
 test("non-200, empty and unexpected responses pass through", () => {

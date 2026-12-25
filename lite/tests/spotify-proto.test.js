@@ -249,6 +249,24 @@ test("non-200, GET, unknown URL, error response, and empty body pass through saf
   assert.deepStrictEqual({ ...runProto({ url: "https://spclient.wg.spotify.com/user-customization-service/v1/customize", body: undefined }).result }, {});
 });
 
+test("real premium account (type=premium & catalogue=premium) passes through untouched", () => {
+  const premAttrs = msg(
+    attrEntry("type", str(4, "premium")),
+    attrEntry("catalogue", str(4, "premium")),
+    attrEntry("ads", vi(2, 0))
+  );
+  const premCustomize = msg(ld(1, msg(ld(3, premAttrs))), str(98, "keep"));
+  const premBootstrap = msg(ld(2, ld(1, ld(1, premCustomize))));
+
+  const rBoot = runProto({ url: "https://spclient.wg.spotify.com/bootstrap/v1/bootstrap", body: premBootstrap });
+  assert.deepStrictEqual({ ...rBoot.result }, {});
+  assert.ok(rBoot.logs.some((l) => /real premium account detected/.test(l)), rBoot.logs.join("\n"));
+
+  const rCust = runProto({ url: "https://spclient.wg.spotify.com/user-customization-service/v1/customize", body: premCustomize });
+  assert.deepStrictEqual({ ...rCust.result }, {});
+  assert.ok(rCust.logs.some((l) => /real premium account detected/.test(l)), rCust.logs.join("\n"));
+});
+
 test("spotify-json.js anchors :443 stripping and platform query param replacement", () => {
   function runJson(url) {
     let result;

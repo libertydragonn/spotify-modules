@@ -1,7 +1,7 @@
 /**
  * Author: devchristian1337
  * Purpose: auto-generated Spotify bootstrap/customize patch; original sources are kept in full/src/proto.js
- * and the configuration snapshots in full/src/config. Build: node full/tools/build-spotify.mjs (unminified JS for auditability). Source SHA-256: 853fe2460b62eaff65dd2a9ec49baaa2ea39802ee5c5d21d38cc1d8b2ab87b03
+ * and the configuration snapshots in full/src/config. Build: node full/tools/build-spotify.mjs (unminified JS for auditability). Source SHA-256: a99b84869a4bb651964f548f455c450b63463a832d74d3352517f1af4329fb22
  */
 /**
  * Author: devchristian1337
@@ -422,6 +422,13 @@ function applyRules(values, stats) {
     }
   }
 }
+function getLiveAssignmentMode(scope, name) {
+  var key = scope + "." + name;
+  if (LIVE_ASSIGNMENT_KEYS.hasOwnProperty(key)) return LIVE_ASSIGNMENT_KEYS[key];
+  if (/translat/i.test(scope) || /translat/i.test(name)) return "fallback";
+  if (scope === "ios-feature-lyrics") return "fallback";
+  return null;
+}
 function patchConfiguration(payload, snapshot, stats) {
   var fields = parseFields(payload), live = [], liveKeys = {}, values = [], others = [];
   for (var i = 0; i < fields.length; i++) {
@@ -429,7 +436,7 @@ function patchConfiguration(payload, snapshot, stats) {
     if (f.no === 3 && f.wire === 2) {
       var v = decodeAssignedValue(f.payload), key = v.scope + "." + v.name;
       values.push(v);
-      if (LIVE_ASSIGNMENT_KEYS.hasOwnProperty(key)) {
+      if (getLiveAssignmentMode(v.scope, v.name) !== null) {
         live.push(v);
         liveKeys[key] = true;
       }
@@ -442,7 +449,8 @@ function patchConfiguration(payload, snapshot, stats) {
     out.push(encodeVarintField(2, Number(snapshot.fetchTimeMillis)));
     values = snapshotValues(snapshot);
     for (var k = values.length - 1; k >= 0; k--) {
-      var snapKey = values[k].scope + "." + values[k].name, mode = LIVE_ASSIGNMENT_KEYS[snapKey];
+      var snapKey = values[k].scope + "." + values[k].name;
+      var mode = getLiveAssignmentMode(values[k].scope, values[k].name);
       if (mode === "server" || (mode === "fallback" && liveKeys[snapKey] === true)) values.splice(k, 1);
     }
     for (var l = 0; l < live.length; l++) values.push(live[l]);
@@ -681,6 +689,60 @@ function toBytes(body) {
   if (typeof body === "string") return utf8Encode(body);
   return null;
 }
+var REAL_PREMIUM_STORE_KEY = "spotify_proto_real_premium";
+function isRealPremiumAttributes(payload) {
+  var map = decodeAttributes(payload);
+  var type = attrStringValue(map.byKey["type"]);
+  var catalogue = attrStringValue(map.byKey["catalogue"]);
+  return (
+    type !== null &&
+    catalogue !== null &&
+    type.toLowerCase() === "premium" &&
+    catalogue.toLowerCase() === "premium"
+  );
+}
+function readRealPremiumFlag() {
+  try {
+    if (typeof $persistentStore !== "undefined" && typeof $persistentStore.read === "function") {
+      return $persistentStore.read(REAL_PREMIUM_STORE_KEY) === "1";
+    }
+    if (typeof $prefs !== "undefined" && typeof $prefs.valueForKey === "function") {
+      return $prefs.valueForKey(REAL_PREMIUM_STORE_KEY) === "1";
+    }
+  } catch (e) {}
+  return false;
+}
+function writeRealPremiumFlag(isPremium) {
+  var val = isPremium ? "1" : "0";
+  try {
+    if (typeof $persistentStore !== "undefined" && typeof $persistentStore.write === "function") {
+      $persistentStore.write(val, REAL_PREMIUM_STORE_KEY);
+    } else if (typeof $prefs !== "undefined" && typeof $prefs.setValueForKey === "function") {
+      $prefs.setValueForKey(val, REAL_PREMIUM_STORE_KEY);
+    }
+  } catch (e) {}
+}
+function findFieldPayload(buf, no) {
+  var fields = parseFields(buf);
+  for (var i = 0; i < fields.length; i++) {
+    if (fields[i].no === no && fields[i].wire === 2) return fields[i].payload;
+  }
+  return null;
+}
+function extractUcsAttributes(ucsPayload) {
+  return ucsPayload ? findFieldPayload(ucsPayload, 3) : null;
+}
+function extractAttributesForKind(kind, body) {
+  var customize = null;
+  if (kind === "customize") customize = body;
+  else if (kind === "bootstrap") {
+    var wrapper = findFieldPayload(body, 2);
+    var success = wrapper ? findFieldPayload(wrapper, 1) : null;
+    customize = success ? findFieldPayload(success, 1) : null;
+  }
+  var ucs = customize ? findFieldPayload(customize, 1) : null;
+  return extractUcsAttributes(ucs);
+}
 function finish(bytes) {
   if (typeof $prefs !== "undefined" && typeof $task !== "undefined") {
     $done({ bodyBytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) });
@@ -714,9 +776,22 @@ function main() {
   var version = appVersion($request), snapshot = pickSnapshot(version);
   var stats = { rules: 0, cohort: 0, values: 0, serverValues: 0, live: 0, attributes: 0 };
   var out;
-  if (kind === "bootstrap") out = patchBootstrap(body, snapshot.data, stats);
-  else if (kind === "customize") out = patchCustomize(body, snapshot.data, stats);
-  else if (kind === "configuration") {
+  if (kind === "bootstrap" || kind === "customize") {
+    var rawAttrs = extractAttributesForKind(kind, body);
+    if (rawAttrs !== null) {
+      if (isRealPremiumAttributes(rawAttrs)) {
+        writeRealPremiumFlag(true);
+        console.log("spotify-proto: " + kind + " real premium account detected, pass-through");
+        return $done({});
+      }
+      writeRealPremiumFlag(false);
+    }
+    out = kind === "bootstrap" ? patchBootstrap(body, snapshot.data, stats) : patchCustomize(body, snapshot.data, stats);
+  } else if (kind === "configuration") {
+    if (readRealPremiumFlag() === true) {
+      console.log("spotify-proto: configuration skipped for real premium account, pass-through");
+      return $done({});
+    }
     // ResolveResponse wraps the configuration in field 1; a bare configuration is accepted as well.
     var top = tryParse(body);
     if (top && top.length === 1 && top[0].no === 1 && top[0].wire === 2 && looksLikeConfiguration(top[0].payload)) {
@@ -736,6 +811,12 @@ function main() {
       console.log("spotify-proto: attributes have an unknown layout " + describeLayout(body) + ", pass-through");
       return $done({});
     }
+    if (isRealPremiumAttributes(body)) {
+      writeRealPremiumFlag(true);
+      console.log("spotify-proto: attributes real premium account detected, pass-through");
+      return $done({});
+    }
+    writeRealPremiumFlag(false);
     stats.attributesFound = true;
     out = patchAttributes(body, stats);
   }

@@ -10,13 +10,13 @@
 > 1. **開啟 MITM（HTTPS 解密）**：請先在代理工具（Surge / Shadowrocket / Loon / Quantumult X / Stash）中開啟 MITM，並**安裝且信任對應的 CA 憑證**，模組才會生效。模組已自動將解密主機範圍收緊為 `spclient.wg.spotify.com` 與 `*-spclient.spotify.com`。
 > 2. **連接代理節點（如 VLESS 等協定）**：流量須透過代理節點與 MITM 處理才會生效，請先連接可用的 **VLESS** 等協定節點；如需自建節點，可於 VPS 使用 [3x-ui](https://github.com/MHSanaei/3x-ui) 等面板架設。
 
-> **重要提醒**：`full`（完整去廣告版）與 `lite`（輕量版）會攔截相同的 `bootstrap` 與 `customize` 端點，**請擇一啟用，勿同時開啟**。啟用後建議重新登入 Spotify 以套用設定，音質無法設為「超高」。
+> **重要提醒**：`full`（完整去廣告版）與 `lite`（輕量版）會攔截相同的 `bootstrap` 與 `customize` 端點，**請擇一啟用，勿同時開啟**。若你的帳號本身為**正版 Spotify Premium，通常不需啟用 `full` / `lite`**；兩套模組皆已內建真實 Premium 偵測並自動放行，避免覆寫 Spotify 9.2.x 新版原生功能（例如官方 `文A 翻譯`）。免費帳號啟用後建議重新登入 Spotify 以套用設定，音質無法設為「超高」。
 
 ## 訂閱連結
 
 ### `full` — 完整去廣告版（基於 `devchristian1337/loon-plugins`）
 
-包含播放、首頁、搜尋、捲動廣告移除、新版 Spotify 設定端點支援（9.1.98+），以及可選的 Podcast 推薦隱藏。
+包含播放、首頁、搜尋、捲動廣告移除、新版 Spotify 設定端點支援（9.1.98+），以及可選的 Podcast 推薦隱藏。免費帳號會自動保留伺服器下發的 `lyrics`／`translation` 新版旗標；正版 Premium 帳號則自動放行。
 
 | 用戶端 | 連結 |
 | :--- | :--- |
@@ -25,7 +25,7 @@
 
 ### `lite` — 輕量版（基於 `app2smile/rules`）
 
-僅修改帳號屬性並修正歌手/專輯清單展示，腳本體積小、零壓縮與零外部依賴。
+僅修改帳號屬性並修正歌手/專輯清單展示，腳本體積小、零壓縮與零外部依賴；偵測到真實 Premium 帳號時自動放行。
 
 | 用戶端 | 連結 |
 | :--- | :--- |
@@ -36,9 +36,9 @@
 
 ### `lyrics` — Spotify 歌詞翻譯（Google 翻譯，免 API Key）
 
-以 **Google 翻譯**（`translate.googleapis.com`）取代原 `app2smile/rules` 的百度翻譯版本，不需申請任何 API Key。預設翻譯為 `zh-TW`（可透過參數 `lang` 改為 `zh-CN`、`en`、`ja`、`ko` 等）。
+以多端點 **Google 翻譯**自動備援（`dict-chrome-ex` → `android-at` → `ios-it` → `gtx`）取代原 `app2smile/rules` 的百度翻譯版本，不需申請任何 API Key，可降低單一 VPS／機房 IP 遇到 HTTP 429 的機率。預設翻譯為 `zh-TW`（可透過參數 `lang` 改為 `zh-CN`、`en`、`ja`、`ko` 等）。
 
-> **相容性與隱私**：`lyrics` 僅攔截 `/color-lyrics/v2/track/`，**可與 `full` 或 `lite` 同時啟用（或單獨使用）**，不會互相衝突。腳本僅以不帶 Cookie 的分批 `GET` 傳送去重後的純歌詞文字，**不會**轉送 Spotify 請求標頭、Cookie、Authorization Token 或歌曲 ID。使用前請確認代理節點可連線至 Google 翻譯服務。
+> **相容性與隱私**：`lyrics` 僅攔截 `/color-lyrics/v2/track/`，**可與 `full` 或 `lite` 同時啟用（或單獨使用）**，不會互相衝突。若歌曲在 Spotify 9.2.x 原生 `translation_languages`（field 19）或既有 `alternatives` 已含完全對應的目標語言／繁簡字體，會自動保留官方翻譯不予覆蓋。腳本僅以不帶 Cookie 的分批請求傳送去重後的純歌詞文字，**不會**轉送 Spotify 請求標頭、Cookie、Authorization Token 或歌曲 ID。
 
 | 用戶端 | 連結 |
 | :--- | :--- |
@@ -53,15 +53,17 @@
 2. **移除壓縮混淆與內嵌程式庫**：
    - `full/tools/build-spotify.mjs` 移除 `terser` 依賴，`full/scripts/spot-proto-ev3.js` 改以未壓縮可讀 JS 產出並附 `full/src/proto.js` SHA-256。
    - `lite/scripts/spotify-proto.js` 以零依賴、可讀的 wire-format protobuf 實作取代原本內嵌的 63 KB 壓縮 `protobuf.js`，並移除 `$notification.post` URL 洩漏與當機問題。
-   - `lyrics/scripts/spotify-lyrics.js` 以零依賴實作取代原本內嵌的 `protobuf-ts`、`md5` 與 `Env.min.js`，移除百度翻譯 API，改以無 Cookie 的分批 `GET` 呼叫 Google 翻譯（支援 Protobuf 與 JSON 回應，依 URL 編碼長度分塊並設定 `showTranslation` 與清理 `ETag`／`Cache-Control`），且不將 Spotify 憑證或錯誤 URL 洩漏至通知。
-3. **收緊 MITM 與 URL 正則**：
+   - `lyrics/scripts/spotify-lyrics.js` 以零依賴實作取代原本內嵌的 `protobuf-ts`、`md5` 與 `Env.min.js`，移除百度翻譯 API，改以無 Cookie 的 4 端點 Google 翻譯自動備援（支援 Protobuf 與 JSON 回應，依 URL 編碼長度分塊並設定 `showTranslation`、清理 `ETag`／`Cache-Control` 與辨識官方 field 19 `translation_languages`），且不將 Spotify 憑證或錯誤 URL 洩漏至通知。
+3. **保護正版 Premium 與新版歌詞翻譯**：
+   - `full` 與 `lite` 偵測到 `type=premium` 且 `catalogue=premium` 時會自動放行原始回應；`full` 並以本機布林旗標跳過後續 `remote-config-resolver` 覆寫，同時在免費帳號上保留伺服器下發的 `lyrics`／`translation` 新版旗標。
+4. **收緊 MITM 與 URL 正則**：
    - `full` / `lite` 的 MITM 主機收緊為 `spclient.wg.spotify.com, *-spclient.spotify.com`；`lyrics` 涵蓋 `spclient.wg.spotify.com, *-spclient.spotify.com, *-spclient.wg.spotify.com`，並於獨立模組內阻斷 Spotify QUIC 與移除 `If-None-Match` 避免 304 快取略過翻譯。
    - 所有 URL 正則皆嚴格錨定 Spotify `spclient` 主機。
    - `full/spotify-vip.lpx` 中的 AI DJ 條件重寫亦已錨定至 Spotify 主機。
-4. **修正參數與輔助腳本**：
+5. **修正參數與輔助腳本**：
    - `full/spotify-vip.module` 補齊 `#!arguments=hide_podcast_recs:false`、`max-size=0` 並移除 `header-del if-none-match` 多餘單引號；`full/scripts/spot-NoHomeAd.js` 同時安全支援 Loon 物件與 Surge/Shadowrocket 字串 `$argument`。
    - `lite/scripts/spotify-json.js` 僅在 Spotify 主機移除 `:443` 並僅替換查詢參數 `platform=iphone`；`lite/scripts/spotify-qx-header.js` 改為複製 headers 並以不分大小寫刪除 `If-None-Match`。
-   - `lyrics/scripts/spotify-lyrics.js` 對 `lang` 參數做白名單驗證（非法或未替換的 `{{{lang}}}` 自動回退為 `zh-TW`），允許缺失 `language` 欄位的歌詞透過 `sl=auto` 翻譯，保留既有的目標語言官方翻譯，並在翻譯結果與原文相同或請求失敗時安全放行。
+   - `lyrics/scripts/spotify-lyrics.js` 對 `lang` 參數做白名單驗證（非法或未替換的 `{{{lang}}}` 自動回退為 `zh-TW`），允許缺失 `language` 欄位的歌詞透過 `sl=auto` 翻譯，保留既有的目標語言官方翻譯，並在翻譯結果與原文相同或全部端點失敗時安全放行。
 
 ## 建置與測試
 

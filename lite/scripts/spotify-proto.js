@@ -176,8 +176,29 @@ function decodeAttributes(payload) {
   return { extra, order, byKey };
 }
 
+function attrStringValue(raw) {
+  if (!raw || !raw.length) return null;
+  const fields = parseFields(raw);
+  for (let i = 0; i < fields.length; i++) {
+    if (fields[i].no === 4 && fields[i].wire === 2) return utf8Decode(fields[i].payload);
+  }
+  return null;
+}
+
+function isRealPremium(map) {
+  const type = attrStringValue(map.byKey["type"]);
+  const catalogue = attrStringValue(map.byKey["catalogue"]);
+  return (
+    type !== null &&
+    catalogue !== null &&
+    type.toLowerCase() === "premium" &&
+    catalogue.toLowerCase() === "premium"
+  );
+}
+
 function patchAttributes(payload) {
   const map = decodeAttributes(payload);
+  if (isRealPremium(map)) return null;
   function set(key, rawValue) {
     if (map.byKey[key] === undefined) map.order.push(key);
     map.byKey[key] = rawValue;
@@ -239,28 +260,36 @@ function patchAttributes(payload) {
 
 function patchCustomize(payload) {
   let patched = false;
+  let skippedRealPremium = false;
   const result = mapField(payload, 1, function (ucs) {
     const inner = mapField(ucs, 3, function (attributes) {
+      const next = patchAttributes(attributes);
+      if (next === null) {
+        skippedRealPremium = true;
+        return attributes;
+      }
       patched = true;
-      return patchAttributes(attributes);
+      return next;
     });
     return inner.bytes;
   });
-  return { bytes: result.bytes, patched };
+  return { bytes: result.bytes, patched, skippedRealPremium };
 }
 
 function patchBootstrap(payload) {
   let patched = false;
+  let skippedRealPremium = false;
   const result = mapField(payload, 2, function (wrapper) {
     return mapField(wrapper, 1, function (success) {
       return mapField(success, 1, function (customize) {
         const inner = patchCustomize(customize);
+        if (inner.skippedRealPremium) skippedRealPremium = true;
         if (inner.patched) patched = true;
         return inner.bytes;
       }).bytes;
     }).bytes;
   });
-  return { bytes: result.bytes, patched };
+  return { bytes: result.bytes, patched, skippedRealPremium };
 }
 
 function toBytes(body) {
@@ -294,6 +323,11 @@ function main() {
     tag = "customize";
   } else {
     console.log("spotify-proto: unexpected request method/path, pass-through");
+    return $done({});
+  }
+
+  if (result && result.skippedRealPremium) {
+    console.log("spotify-proto: real premium account detected, pass-through");
     return $done({});
   }
 
