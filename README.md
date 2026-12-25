@@ -42,17 +42,20 @@
 > 1. **Google Gemini（`geminiKey`）**：`gemini-helium` → `gemini-3.5-flash-lite`（強制 `thinkingLevel: "MINIMAL"` 壓低延遲與輸出；需連線台灣／日本／新加坡／美國等支援地區代理節點，不支援香港 IP；Google AI Studio 免費層免綁卡，每日重置配額）。
 > 2. **OpenRouter 免費路由（`openrouterKey`）**：`openrouter/free`（未儲值免費帳號預設每日 50 次請求，適合當作第二備援）。
 > 3. **Cloudflare Workers AI（`cfAccountId` + `cfToken`）**：`@cf/meta/llama-3.3-70b-instruct-fp8-fast`（需兩者同時填寫；免費層每日 10,000 Neurons，啟用 `options.rejectIfBusy: true` 快速失敗不排隊）。
-> 4. **免費 Google 翻譯保底**：上述 AI 全部失敗、冷卻中或留空時自動退回（純 Google 模式硬超時預算 `3.2s`；啟用 AI 時總預算 `9.0s`，並保留 `2.2s` 給 Google 翻譯保底）。
+> 4. **免費 Google 翻譯保底**：上述 AI 全部失敗、冷卻中或留空時自動退回（純 Google 模式硬超時預算 `3.2s`；啟用 AI 時總預算 `11.5s`，並保留 `2.5s` 給 Google 翻譯保底）。
 >
 > - **設定方式**：
->   - **Shadowrocket / Surge（推薦，更新模組不會遺失 Key）**：打開 `配置` → `模組` → 點擊 `Spotify 歌詞翻譯（Google / AI）` → **`編輯參數`**，在 `geminiKey`、`openrouterKey`、`cfAccountId`、`cfToken` 欄位**直接貼上純金鑰**（**不要**加 `{{{ }}}`、不要加引號、不要有前後空白；不用的欄位留空），並保持 `[Script]` 裡原本的 `{{{...}}}` 原樣不動，軟體執行時會自動代入（儲存於本地 `.meta`）。
->   - **手動編輯 `[Script]` 純文本（不推薦，更新模組會覆蓋）**：必須將整個 `{{{...}}}` **連同三個大括號一起替換成純金鑰**。若誤包 `{{{ }}}`，腳本會將其判定為未填寫的佔位符而直接忽略：
->     - ✅ 正確：`argument=lang=zh-TW&mode=bilingual&geminiKey=AIzaSy你的Key&openrouterKey=sk-or-v1-你的Key&cfAccountId=&cfToken=`
->     - ❌ 錯誤：`argument=lang=zh-TW&mode=bilingual&geminiKey={{{AIzaSy你的Key}}}&...`
+>   - **Shadowrocket / Surge（推薦，更新模組不會遺失 Key）**：打開 `配置` → `模組` → 點擊 `Spotify 歌詞翻譯（Google / AI）` → **`編輯參數`**，在 `geminiKey`、`openrouterKey`、`cfAccountId`、`cfToken` 欄位將預設的 `none` **直接取代為純金鑰**（**不要**加 `{{{ }}}`、不要加引號、不要有前後空白；不用的欄位保持 `none` 或留空），並保持 `[Script]` 裡原本的 `{{{...}}}` 原樣不動，軟體執行時會自動代入（儲存於本地 `.meta`）。更新模組或修改參數後，請在模組上點**`更新`**，並重新點選目前設定的**`使用配置`**（或重開 VPN 隧道）確保最新 MITM 主機與參數生效。
+>   - **手動編輯 `[Script]` 純文本（不推薦，更新模組會覆蓋）**：必須將整個 `{{{...}}}` **連同三個大括號一起替換成純金鑰**（並保留外層雙引號）。若誤包 `{{{ }}}`，腳本會將其判定為未填寫的佔位符而直接忽略：
+>     - ✅ 正確：`argument="lang=zh-TW&mode=bilingual&geminiKey=AIzaSy你的Key&openrouterKey=sk-or-v1-你的Key&cfAccountId=none&cfToken=none"`
+>     - ❌ 錯誤：`argument="lang=zh-TW&mode=bilingual&geminiKey={{{AIzaSy你的Key}}}&..."`
 >   - **Loon / Stash / Quantumult X**：Loon 與 Stash 直接在模組參數填入對應欄位（皆可進階覆寫 `geminiModel`、`openrouterModel`、`cfModel`）；Quantumult X 請在 `$prefs` 寫入對應鍵名 `spotify_lyrics_gemini_key`、`spotify_lyrics_openrouter_key`、`spotify_lyrics_cf_account_id`、`spotify_lyrics_cf_token`（可選 `spotify_lyrics_gemini_model`、`spotify_lyrics_openrouter_model`、`spotify_lyrics_cf_model`）。
-> - **如何確認 AI 已生效**：開啟一首未快取的外語歌並查看代理日誌中 `spotify-lyrics:` 開頭的記錄：
->   - 出現 `via gemini:gemini-helium`（或 `gemini-3.5-flash-lite` / `openrouter:...` / `cloudflare:...`）＝ **AI 已成功生效**。
->   - 直接出現 `via android-at` 且前面沒有 `AI fallback` ＝ **未讀到 Key**（請檢查是否誤包了 `{{{ }}}` 或尚未儲存）。
+> - **如何確認 AI 已生效 / 排查未觸發**：
+>   - **務必開啟一首「從未看過歌詞的全新外語歌」**（或先到 Spotify `設定 → 儲存空間 → 清除快取` 後重啟 Spotify），因為 Spotify 會把開過的歌詞快取在本機，重開同一首歌**不會**發出 `/color-lyrics/` 請求，腳本也不會被觸發。
+>   - 開啟代理日誌，查看 `spotify-lyrics:` 開頭的記錄：
+>     - `ai=[gemini:gemini-helium,...]` ＝ **已成功讀到 Key**；若顯示 `ai=none` ＝ **未讀到有效 Key**（同時檢查下一行是否有 `config warning:` 提示誤包 `{{{ }}}`、含空白或 `cfAccountId` 缺漏／格式錯誤）。
+>     - `via gemini:gemini-helium`（或 `gemini-3.5-flash-lite` / `openrouter:...` / `cloudflare:...`）＝ **AI 已成功生效**。
+>     - `AI fallback to Google Translate (...)` ＝ **已呼叫 AI 但失敗降級**，括號內會顯示實際 HTTP 錯誤原因（例如地區不支援、金鑰無效或配額已滿，且已自動遮罩金鑰）。
 > - **快取與冷卻隔離**：AI 與 Google 翻譯使用各自獨立的本機雜湊快取命名空間，填入 Key 後不會吃到舊的 Google 機翻快取；API 金鑰僅透過 HTTP 標頭傳送給各自官方主機，**不會**放入 URL、日誌或本機快取。
 
 > **顯示模式（`mode`）與相容性**：

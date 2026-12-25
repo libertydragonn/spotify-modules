@@ -21,7 +21,7 @@
  *   70% alignment coverage check, preferred-provider memory & 5-min failure cooldown, cold-start
  *   staggered hedging (450ms), local content-hashed translation cache (namespaced separately for
  *   AI vs MT, no track IDs/tokens/keys stored), and hard time budgets (3.2s pure Google Translate,
- *   9.0s with 2.2s Google reserve when AI keys are configured).
+ *   11.5s with 2.5s Google reserve when AI keys are configured).
  * - Rewrites both LyricsLine (field 2) and preview_lines (field 17) in bilingual mode.
  * - Returns body-only via $done({ body }) / $done({ bodyBytes }) without mutating HTTP/2
  *   response headers (matching working Shadowrocket/Surge/Loon/Stash protobuf scripts).
@@ -57,9 +57,9 @@ const DEFAULT_MODE = "bilingual";
 const LANG_RE = /^[a-z]{2,3}(?:-[A-Za-z]{2,4}){0,2}$/;
 const MAX_TOTAL_MS = 3200;
 const MAX_REQ_MS = 1800;
-const AI_TOTAL_MS = 9000;
-const AI_GOOGLE_RESERVE_MS = 2200;
-const AI_REQ_MS = 4500;
+const AI_TOTAL_MS = 11500;
+const AI_GOOGLE_RESERVE_MS = 2500;
+const AI_REQ_MS = 6500;
 const HEDGE_DELAY_MS = 450;
 const MIN_REMAINING_MS = 250;
 const MAX_PARALLEL_BATCHES = 4;
@@ -544,21 +544,58 @@ function headerValue(headers, name) {
   return "";
 }
 
+function stripOuterQuotes(str) {
+  let val = String(str || "").trim();
+  if (val.length >= 2) {
+    const first = val.charAt(0);
+    const last = val.charAt(val.length - 1);
+    if ((first === '"' && last === '"') || (first === "'" && last === "'")) {
+      val = val.slice(1, -1).trim();
+    }
+  }
+  return val;
+}
+
+function lookupObjectKeyCaseInsensitive(obj, name) {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return undefined;
+  if (Object.prototype.hasOwnProperty.call(obj, name) && obj[name] !== undefined && obj[name] !== null) {
+    return obj[name];
+  }
+  const target = name.toLowerCase();
+  const keys = Object.keys(obj);
+  for (let i = 0; i < keys.length; i++) {
+    if (keys[i].toLowerCase() === target && obj[keys[i]] !== undefined && obj[keys[i]] !== null) {
+      return obj[keys[i]];
+    }
+  }
+  return undefined;
+}
+
 function readRawArgument(name) {
-  if (typeof $argument === "object" && $argument && typeof $argument[name] === "string") {
-    return $argument[name].trim();
+  if (typeof $argument === "object" && $argument) {
+    const val = lookupObjectKeyCaseInsensitive($argument, name);
+    return val !== undefined ? String(val).trim() : "";
   }
   if (typeof $argument === "string") {
-    const parts = $argument.split("&");
-    const prefix = name + "=";
+    const raw = stripOuterQuotes($argument);
+    if (raw.charAt(0) === "{" && raw.charAt(raw.length - 1) === "}") {
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          const val = lookupObjectKeyCaseInsensitive(parsed, name);
+          return val !== undefined ? String(val).trim() : "";
+        }
+      } catch (e) {}
+    }
+    const target = name.toLowerCase();
+    const parts = raw.split("&");
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i];
-      if (part.indexOf(prefix) === 0) {
-        let val = part.slice(prefix.length).trim();
-        if (val.length >= 2 && val.charAt(0) === '"' && val.charAt(val.length - 1) === '"') {
-          val = val.slice(1, -1).trim();
-        }
-        return val;
+      const eq = part.indexOf("=");
+      if (eq === -1) continue;
+      const key = part.slice(0, eq).trim().toLowerCase();
+      if (key === target) {
+        return stripOuterQuotes(part.slice(eq + 1));
       }
     }
   }
@@ -566,12 +603,19 @@ function readRawArgument(name) {
 }
 
 function cleanOptionalValue(raw) {
-  const val = String(raw || "").trim();
+  const val = stripOuterQuotes(String(raw || ""));
   if (!val) return "";
   if (/^\{\{\{.*\}\}\}$/.test(val) || /^\$\{.*\}$/.test(val) || /^<.*>$/.test(val)) return "";
-  if (/^(?:null|undefined|none)$/i.test(val)) return "";
+  if (/^(?:null|undefined|none|off|-)$/i.test(val)) return "";
   if (/[\s\r\n]/.test(val)) return "";
   return val;
+}
+
+function readUnfilteredConfigValue(argName, storeKey) {
+  const fromArg = readRawArgument(argName);
+  if (fromArg) return fromArg;
+  const fromStore = readStore(storeKey);
+  return fromStore !== null && fromStore !== undefined ? String(fromStore).trim() : "";
 }
 
 function readConfigSecret(argName, storeKey) {
@@ -606,6 +650,45 @@ function resolveAiConfig() {
     cfToken: readConfigSecret("cfToken", "spotify_lyrics_cf_token"),
     cfModel: CF_MODEL_RE.test(rawCfModel) ? rawCfModel : DEFAULT_CF_MODEL,
   };
+}
+
+function collectAiConfigWarnings(aiConfig) {
+  const warnings = [];
+  const fields = [
+    ["geminiKey", "spotify_lyrics_gemini_key"],
+    ["openrouterKey", "spotify_lyrics_openrouter_key"],
+    ["cfAccountId", "spotify_lyrics_cf_account_id"],
+    ["cfToken", "spotify_lyrics_cf_token"],
+  ];
+  for (let i = 0; i < fields.length; i++) {
+    const argName = fields[i][0];
+    const storeKey = fields[i][1];
+    const raw = stripOuterQuotes(readUnfilteredConfigValue(argName, storeKey));
+    if (!raw) continue;
+    const braceMatch = /^\{\{\{([\s\S]*)\}\}\}$/.exec(raw);
+    if (braceMatch) {
+      const inner = braceMatch[1].trim();
+      if (inner && inner.toLowerCase() !== argName.toLowerCase()) {
+        warnings.push(argName + " wrapped in {{{...}}} (remove braces)");
+      }
+      continue;
+    }
+    if (/^\$\{.*\}$/.test(raw) || /^<.*>$/.test(raw)) continue;
+    if (/^(?:null|undefined|none|off|-)$/i.test(raw)) continue;
+    if (/[\s\r\n]/.test(raw)) {
+      warnings.push(argName + " contains whitespace");
+    }
+  }
+  const cleanedCfAccountId = cleanOptionalValue(
+    readUnfilteredConfigValue("cfAccountId", "spotify_lyrics_cf_account_id"),
+  );
+  if (cleanedCfAccountId && !CF_ACCOUNT_ID_RE.test(cleanedCfAccountId)) {
+    warnings.push("invalid cfAccountId format (expected 16-64 hex chars)");
+  }
+  if (aiConfig && ((aiConfig.cfAccountId && !aiConfig.cfToken) || (!aiConfig.cfAccountId && aiConfig.cfToken))) {
+    warnings.push("cloudflare requires both cfAccountId and cfToken");
+  }
+  return warnings;
 }
 
 function buildAiProviders(aiConfig) {
@@ -1753,7 +1836,8 @@ async function runAiChunk(provider, chunk, sourceLang, targetLang, aiConfig, aiD
 
   const resp = await sendHttpRequest("POST", url, headers, JSON.stringify(payload), reqTimeoutMs, null);
   if (resp.status !== 200) {
-    const err = new Error("HTTP " + resp.status);
+    const detail = extractHttpErrorDetail(String(resp.body || ""), aiConfig);
+    const err = new Error("HTTP " + resp.status + (detail ? ": " + detail : ""));
     err.status = resp.status;
     throw err;
   }
@@ -1765,6 +1849,29 @@ async function runAiChunk(provider, chunk, sourceLang, targetLang, aiConfig, aiD
   const batchMap = new Map();
   parseAiTranslationArray(text, chunk, batchMap);
   return batchMap;
+}
+
+function extractHttpErrorDetail(bodyText, aiConfig) {
+  let detail = "";
+  try {
+    const data = JSON.parse(bodyText);
+    if (data && typeof data === "object") {
+      if (data.error && typeof data.error.message === "string") {
+        detail = data.error.message;
+      } else if (typeof data.error === "string") {
+        detail = data.error;
+      } else if (Array.isArray(data.errors) && data.errors[0] && typeof data.errors[0].message === "string") {
+        detail = data.errors[0].message;
+      } else if (typeof data.message === "string") {
+        detail = data.message;
+      }
+    }
+  } catch (e) {
+    return "";
+  }
+  detail = sanitizeLogText(String(detail || "").replace(/\s+/g, " ").trim(), aiConfig);
+  if (detail.length > 120) detail = detail.slice(0, 120);
+  return detail;
 }
 
 async function translateLinesWithAi(uniqueLines, sourceLang, targetLang, aiConfig, aiProviders, aiDeadline) {
@@ -2001,7 +2108,19 @@ function finishBinary(bytes, isQuanX) {
   }
 }
 
-function formatSummary(format, lang, lineCount, alts, official, fieldNos, targetLang, spotifyLang, googleLang, mode) {
+function formatSummary(
+  format,
+  lang,
+  lineCount,
+  alts,
+  official,
+  fieldNos,
+  targetLang,
+  spotifyLang,
+  googleLang,
+  mode,
+  aiProviders,
+) {
   let msg =
     "spotify-lyrics: format=" +
     format +
@@ -2017,7 +2136,17 @@ function formatSummary(format, lang, lineCount, alts, official, fieldNos, target
     official.join(",") +
     "]";
   if (fieldNos) msg += " fields=[" + fieldNos.join(",") + "]";
-  return msg + " target=" + targetLang + " (" + spotifyLang + "/" + googleLang + ")";
+  const aiList =
+    aiProviders && aiProviders.length > 0
+      ? "[" +
+        aiProviders
+          .map(function (p) {
+            return p.name;
+          })
+          .join(",") +
+        "]"
+      : "none";
+  return msg + " target=" + targetLang + " (" + spotifyLang + "/" + googleLang + ") ai=" + aiList;
 }
 
 function applyJsonBilingualLines(lineObjs, transMap, wasSyllableSynced) {
@@ -2053,6 +2182,7 @@ async function main() {
   const aiConfig = resolveAiConfig();
   lastAiConfig = aiConfig;
   const aiProviders = buildAiProviders(aiConfig);
+  const aiWarnings = collectAiConfigWarnings(aiConfig);
   const deadline = started + (aiProviders.length > 0 ? AI_TOTAL_MS : MAX_TOTAL_MS);
   const spotifyLang = spotifyLanguageCode(targetLang);
   const googleLang = googleLanguageCode(targetLang);
@@ -2098,8 +2228,12 @@ async function main() {
         spotifyLang,
         googleLang,
         mode,
+        aiProviders,
       ),
     );
+    if (aiWarnings.length > 0) {
+      console.log("spotify-lyrics: config warning: " + aiWarnings.join("; "));
+    }
 
     if (lyrics.language && baseLanguage(lyrics.language) === baseLanguage(targetLang)) {
       console.log("spotify-lyrics: source language matches " + targetLang + ", pass-through");
@@ -2197,8 +2331,12 @@ async function main() {
       spotifyLang,
       googleLang,
       mode,
+      aiProviders,
     ),
   );
+  if (aiWarnings.length > 0) {
+    console.log("spotify-lyrics: config warning: " + aiWarnings.join("; "));
+  }
 
   if (info.language && baseLanguage(info.language) === baseLanguage(targetLang)) {
     console.log("spotify-lyrics: source language matches " + targetLang + ", pass-through");

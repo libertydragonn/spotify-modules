@@ -1826,6 +1826,135 @@ async function runTests() {
     assert.strictEqual(decodeColorLyrics(Buffer.from(rHans.result.body)).lines[0].words, "Hello\n你好");
   });
 
+  await test("parses quoted $argument, none/off/- sentinels, spaces, case-insensitive keys, and JSON-string $argument", async () => {
+    const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "Hello world")] });
+    const geminiKey = "AIzaQUOTED123";
+    const rQuoted = await runScript({
+      body: song,
+      argument: '"lang=zh-TW&mode=bilingual&geminiKey=' + geminiKey + '&openrouterKey=none&cfAccountId=none&cfToken=none"',
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "gemini:gemini-helium");
+        assert.strictEqual(req.headers["x-goog-api-key"], geminiKey);
+        return {
+          status: 200,
+          body: JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify({ t: ["哈囉世界"] }) }] } }],
+          }),
+        };
+      },
+    });
+    assert.deepStrictEqual(rQuoted.requests.map((r) => r.provider), ["gemini:gemini-helium"]);
+    assert.ok(
+      rQuoted.logs.some((l) => l.includes("ai=[gemini:gemini-helium,gemini:gemini-3.5-flash-lite]")),
+      rQuoted.logs.join("\n"),
+    );
+    assert.ok(rQuoted.logs.every((l) => !l.includes(geminiKey)), rQuoted.logs.join("\n"));
+
+    const rSentinels = await runScript({
+      body: song,
+      argument: " lang = zh-TW & mode = bilingual & GEMINIKEY = off & openrouterkey = - ",
+    });
+    assert.deepStrictEqual(rSentinels.requests.map((r) => rSentinels.requests.length ? r.provider : ""), ["android-at"]);
+    assert.ok(rSentinels.logs.some((l) => l.includes("ai=none")), rSentinels.logs.join("\n"));
+
+    const jsonKey = "AIzaJSONKEY9";
+    const rJsonArg = await runScript({
+      body: song,
+      argument: JSON.stringify({ geminiKey: jsonKey }),
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "gemini:gemini-helium");
+        assert.strictEqual(req.headers["x-goog-api-key"], jsonKey);
+        return {
+          status: 200,
+          body: JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify({ t: ["哈囉世界"] }) }] } }],
+          }),
+        };
+      },
+    });
+    assert.deepStrictEqual(rJsonArg.requests.map((r) => r.provider), ["gemini:gemini-helium"]);
+    assert.ok(rJsonArg.logs.every((l) => !l.includes(jsonKey)), rJsonArg.logs.join("\n"));
+  });
+
+  await test("emits safe config warnings for wrapped braces, invalid cfAccountId, and incomplete Cloudflare config without leaking secrets", async () => {
+    const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "Warn me")] });
+    const wrappedSecret = "AIzaWRAPPED_SECRET";
+    const cfSecret = "cf_SECRET";
+    const res = await runScript({
+      body: song,
+      argument:
+        '"lang=zh-TW&mode=bilingual&geminiKey={{{' +
+        wrappedSecret +
+        '}}}&cfAccountId=nothex&cfToken=' +
+        cfSecret +
+        '"',
+    });
+    assert.deepStrictEqual(res.requests.map((r) => r.provider), ["android-at"]);
+    assert.ok(res.logs.some((l) => l.includes("ai=none")), res.logs.join("\n"));
+    const warnLog = res.logs.find((l) => l.includes("config warning:")) || "";
+    assert.ok(warnLog.includes("geminiKey wrapped in {{{...}}}"), warnLog);
+    assert.ok(warnLog.includes("invalid cfAccountId format"), warnLog);
+    assert.ok(warnLog.includes("cloudflare requires both cfAccountId and cfToken"), warnLog);
+    const allLogs = res.logs.join("\n");
+    assert.ok(!allLogs.includes(wrappedSecret), allLogs);
+    assert.ok(!allLogs.includes(cfSecret), allLogs);
+  });
+
+  await test("extracts sanitized non-200 AI HTTP error details, redacts secrets, persists cooldowns, and falls back to Google Translate", async () => {
+    const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "Test error")] });
+    const geminiKey = "AIzaERRKEY";
+    const cfAccountId = "0123456789abcdef0123456789abcdef";
+    const cfToken = "cf_ERRTOK";
+    const store = {};
+    const res = await runScript({
+      store,
+      body: song,
+      argument: { geminiKey, cfAccountId, cfToken },
+      translateHandler: (req, q) => {
+        if (req.provider === "gemini:gemini-helium") {
+          return {
+            status: 400,
+            body: JSON.stringify({
+              error: { message: "User location is not supported for API key " + geminiKey },
+            }),
+          };
+        }
+        if (req.provider === "gemini:gemini-3.5-flash-lite") {
+          return {
+            status: 403,
+            body: JSON.stringify({ error: { message: "API key invalid" } }),
+          };
+        }
+        if (req.provider === "cloudflare") {
+          return {
+            status: 429,
+            body: JSON.stringify({ errors: [{ message: "daily neurons limit reached" }] }),
+          };
+        }
+        assert.strictEqual(req.provider, "android-at");
+        return { status: 200, body: defaultGoogleBody(req.provider, q, () => "測試錯誤") };
+      },
+    });
+    assert.deepStrictEqual(
+      res.requests.map((r) => r.provider),
+      ["gemini:gemini-helium", "gemini:gemini-3.5-flash-lite", "cloudflare", "android-at"],
+    );
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(res.result.body)).lines[0].words,
+      "Test error\n測試錯誤",
+    );
+    const fbLog = res.logs.find((l) => l.includes("AI fallback to Google Translate")) || "";
+    assert.ok(fbLog.includes("HTTP 400: User location is not supported"), fbLog);
+    assert.ok(fbLog.includes("[redacted]"), fbLog);
+    assert.ok(!fbLog.includes(geminiKey), fbLog);
+    assert.ok(fbLog.includes("HTTP 403: API key invalid"), fbLog);
+    assert.ok(fbLog.includes("HTTP 429: daily neurons limit reached"), fbLog);
+    const saved = JSON.parse(store.spotify_lyrics_ai_state_v1);
+    assert.ok(saved.cooldowns["gemini:gemini-helium"] > Date.now());
+    assert.ok(saved.cooldowns["gemini:gemini-3.5-flash-lite"] > Date.now());
+    assert.ok(saved.cooldowns["cloudflare:@cf/meta/llama-3.3-70b-instruct-fp8-fast"] > Date.now());
+  });
+
   console.log(passed + " tests passed");
 }
 
