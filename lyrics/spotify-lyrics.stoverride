@@ -7,7 +7,7 @@ http:
     - '*-spclient.spotify.com'
     - '*-spclient.wg.spotify.com'
   script:
-    - match: ^https:\/\/(?:[\w-]+-)?spclient(?:\.wg)?\.spotify\.com(?::443)?\/color-lyrics\/v2\/track\/
+    - match: ^https:\/\/(?:[\w-]+-)?spclient(?:\.wg)?\.spotify\.com(?::443)?\/color-lyrics\/v2\/(?:download\/)?track\/
       name: spotify_lyrics_translate
       type: response
       require-body: true
