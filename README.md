@@ -36,12 +36,12 @@
 
 ### `lyrics` — Spotify 歌詞翻譯（Google 翻譯，免 API Key）
 
-以多端點 **Google 翻譯**自動備援（`dict-chrome-ex` → `android-at` → `ios-it` → `gtx`）取代原 `app2smile/rules` 的百度翻譯版本，不需申請任何 API Key，可降低單一 VPS／機房 IP 遇到 HTTP 429 的機率。預設語言為 `zh-TW`（可透過參數 `lang` 改為 `zh-CN`、`en`、`ja`、`ko` 等）。
+以多端點 **Google 翻譯**自動備援（`android-at` POST → `ios-it` → `dict-chrome-ex` → `gtx`）取代原 `app2smile/rules` 的百度翻譯版本，不需申請任何 API Key，可降低單一 VPS／機房 IP 遇到 HTTP 429 的機率。預設語言為 `zh-TW`（可透過參數 `lang` 改為 `zh-CN`、`en`、`ja`、`ko` 等）。
 
 > **顯示模式（`mode`）與相容性**：
-> - **`mode=bilingual`（預設，推薦）**：直接在每句歌詞與預覽行（`preview_lines` / field 17）下方內嵌譯文（`原文\n繁體中文`），同步將 `SYLLABLE_SYNCED` 降回 `LINE_SYNCED` 以保持整行高亮；**免點選原生翻譯選單，日語／韓語／英語等沒有官方翻譯按鈕的歌也能直接顯示繁體中文**（已確認 Spotify iOS 9.2.x 原生選單會忽略 `zh-Hant` 譯文）。
+> - **`mode=bilingual`（預設，推薦）**：直接在每句歌詞與預覽行（`preview_lines` / field 17）下方內嵌譯文（`原文\n繁體中文`），同步將 `SYLLABLE_SYNCED` 降回 `LINE_SYNCED` 以保持整行高亮；**免點選原生翻譯選單，日語／韓語／英語等沒有官方翻譯按鈕的歌也能直接顯示繁體中文**（已確認 Spotify iOS 9.2.x 原生選單會忽略 `zh-Hant` 譯文）。即使 `translation_languages`（field 19）標示官方有提供翻譯，雙語模式也不會跳過：若回應內已有官方 `alternatives`（field 9）的繁中則直接內嵌，若僅有官方簡中則轉成繁中（`zh-CN → zh-TW`）以優先保留官方語意；若無預載內容則直接翻譯。
 > - **`mode=native`（可選）**：將標準 BCP-47 語言代碼（例如 `zh-Hant`、`zh-Hans`）寫入 `alternatives`（field 9）與 `translation_languages`（field 19），保留原句外觀供原生翻譯選單切換。
-> - `lyrics` 涵蓋 `/color-lyrics/v2/track/` 與離線下載 `/color-lyrics/v2/download/track/`，**可與 `full` 或 `lite` 同時啟用（或單獨使用）**。腳本採用純 body 回傳（不改寫 HTTP/2 回應標頭），並針對首次載入最佳化：支援依端點區分上限（`android-at` POST 單次全曲；GET 端點精簡並行分批）、記住可用端點與 5 分鐘失敗冷卻、冷啟動 450ms 錯峰競速、內容雜湊本機翻譯快取（最多 16 首、24 小時，不含歌曲 ID 或憑證）與 **2.8 秒硬超時預算**，即使 Google 翻譯慢或限流也會在 Spotify iOS 逾時前放行原本歌詞。僅以不帶 Cookie 的請求傳送去重後的純歌詞文字，**不會**轉送 Spotify 請求標頭、Cookie、Authorization Token 或歌曲 ID。
+> - `lyrics` 涵蓋 `/color-lyrics/v2/track/` 與離線下載 `/color-lyrics/v2/download/track/`，**可與 `full` 或 `lite` 同時啟用（或單獨使用）**。腳本採用純 body 回傳（不改寫 HTTP/2 回應標頭），並強化翻譯品質與首次載入速度：優先使用 `android-at` POST 單次全曲送譯保留上下文（其餘 GET 端點精簡並行分批）、依 Spotify 標示語言傳送明確 `sl=`（日韓曲純拉丁批次自動改 `sl=auto`）、多句分行重建與 70% 對齊覆蓋率檢查、略過純擬聲吟唱（`Ooh`、`La la la` 等）與清理多餘換行／引號／重複譯文、記住可用端點與 5 分鐘失敗冷卻、冷啟動 450ms 錯峰競速、內容雜湊本機翻譯快取（最多 16 首、24 小時，不含歌曲 ID 或憑證）與 **3.2 秒硬超時預算**，即使 Google 翻譯慢或限流也會在 Spotify iOS 逾時前放行原本歌詞。僅以不帶 Cookie 的請求傳送去重後的純歌詞文字，**不會**轉送 Spotify 請求標頭、Cookie、Authorization Token 或歌曲 ID。
 
 | 用戶端 | 連結 |
 | :--- | :--- |
@@ -56,11 +56,11 @@
 2. **移除壓縮混淆與內嵌程式庫**：
    - `full/tools/build-spotify.mjs` 移除 `terser` 依賴，`full/scripts/spot-proto-ev3.js` 改以未壓縮可讀 JS 產出並附 `full/src/proto.js` SHA-256。
    - `lite/scripts/spotify-proto.js` 以零依賴、可讀的 wire-format protobuf 實作取代原本內嵌的 63 KB 壓縮 `protobuf.js`，並移除 `$notification.post` URL 洩漏與當機問題。
-   - `lyrics/scripts/spotify-lyrics.js` 以零依賴實作取代原本內嵌的 `protobuf-ts`、`md5` 與 `Env.min.js`，移除百度翻譯 API，改以無 Cookie 的 4 端點 Google 翻譯自動備援（`dict-chrome-ex` 採逐行重複 `&q=`、`android-at` 採單次 POST；支援並行分批、端點記憶與冷卻、冷啟動錯峰競速、內容雜湊本機快取與 2.8 秒硬超時預算；支援 `mode=bilingual` 雙語內嵌含 `preview_lines` 與 `mode=native` BCP-47 field 9 + field 19；純 body `$done` 回傳不改寫 HTTP/2 回應標頭），且不將 Spotify 憑證或錯誤 URL 洩漏至通知。
+   - `lyrics/scripts/spotify-lyrics.js` 以零依賴實作取代原本內嵌的 `protobuf-ts`、`md5` 與 `Env.min.js`，移除百度翻譯 API，改以無 Cookie 的 4 端點 Google 翻譯自動備援（`android-at` POST 單次全曲優先 → `ios-it` → `dict-chrome-ex` 逐行重複 `&q=` → `gtx`；支援明確 `sl=`、官方 `alternatives` 優先重用與簡轉繁、擬聲詞過濾、多句對齊重建與覆蓋率檢查、並行分批、端點記憶與冷卻、冷啟動錯峰競速、內容雜湊本機快取與 3.2 秒硬超時預算；支援 `mode=bilingual` 雙語內嵌含 `preview_lines` 與 `mode=native` BCP-47 field 9 + field 19；純 body `$done` 回傳不改寫 HTTP/2 回應標頭），且不將 Spotify 憑證或錯誤 URL 洩漏至通知。
 3. **保護正版 Premium 與新版歌詞翻譯**：
    - `full` 與 `lite` 偵測到 `type=premium` 且 `catalogue=premium` 時會自動放行原始回應；`full` 並以本機布林旗標跳過後續 `remote-config-resolver` 覆寫，同時在免費帳號上保留伺服器下發的 `lyrics`／`translation` 新版旗標，並停止對免費帳號偽造 `lyrics-offline` / `ios-feature-lyrics.lyrics_offline_enabled`（避免觸發無權限的離線歌詞下載 403）。
 4. **收緊 MITM 與 URL 正則**：
-   - `full` / `lite` 的 MITM 主機收緊為 `spclient.wg.spotify.com, *-spclient.spotify.com`；`lyrics` 涵蓋 `spclient.wg.spotify.com, *-spclient.spotify.com, *-spclient.wg.spotify.com` 與 `/color-lyrics/v2/(download/)track/`，並於獨立模組內阻斷 Spotify QUIC 與移除 `If-None-Match` 避免 304 快取略過翻譯。
+   - `full` / `lite` 的 MITM 主機收緊為 `spclient.wg.spotify.com, *-spclient.spotify.com`；`lyrics` 涵蓋 `spclient.spotify.com, spclient.wg.spotify.com, *-spclient.spotify.com, *-spclient.wg.spotify.com` 與 `/color-lyrics/v2/(download/)track/`，並於獨立模組內阻斷 Spotify QUIC 與移除 `If-None-Match` 避免 304 快取略過翻譯。
    - 所有 URL 正則皆嚴格錨定 Spotify `spclient` 主機。
    - `full/spotify-vip.lpx` 中的 AI DJ 條件重寫亦已錨定至 Spotify 主機。
 5. **修正參數與輔助腳本**：

@@ -376,14 +376,18 @@ async function runTests() {
 
     assert.strictEqual(requests.length, 1);
     const req = requests[0];
-    assert.strictEqual(req.provider, "dict-chrome-ex");
-    assert.strictEqual(req.method, "GET");
+    assert.strictEqual(req.provider, "android-at");
+    assert.strictEqual(req.method, "POST");
     assert.strictEqual(req["auto-cookie"], false);
+    assert.ok(req.url.includes("sl=en"), req.url);
+    assert.ok(req.url.includes("tl=zh-TW"), req.url);
     assert.ok(!req.url.includes("TRACK123SECRET"));
     assert.strictEqual(req.headers.Authorization, undefined);
     assert.strictEqual(req.headers.Cookie, undefined);
+    assert.strictEqual(req.headers.Referer, undefined);
+    assert.strictEqual(req.headers.Origin, undefined);
     assert.strictEqual(extractQuery(req), "Hello world\nGood night");
-    assert.deepStrictEqual(extractQueries(req), ["Hello world", "Good night"]);
+    assert.deepStrictEqual(extractQueries(req), ["Hello world\nGood night"]);
 
     assert.strictEqual(result.status, undefined);
     assert.strictEqual(result.headers, undefined);
@@ -411,7 +415,7 @@ async function runTests() {
     assert.strictEqual(Buffer.from(decoded.lyricsFields.find((f) => f.no === 99).payload).toString("utf8"), "unknown-lyrics-field");
     assert.ok(logs.some((l) => /format=proto mode=bilingual lang=en lines=5 alts=\[ja\] official=\[fr\]/.test(l)));
     assert.ok(logs.some((l) => /target=zh-TW \(zh-Hant\/zh-TW\)/.test(l)));
-    assert.ok(logs.some((l) => /translated proto lyrics \(bilingual\) via dict-chrome-ex \(1 batch\(es\), en -> zh-Hant, \d+ms\)/.test(l)));
+    assert.ok(logs.some((l) => /translated proto lyrics \(bilingual\) via android-at \(1 batch\(es\), en -> zh-Hant, \d+ms\)/.test(l)));
     assert.ok(logs.every((l) => !l.includes("TRACK123SECRET") && !l.includes("secret-spotify-token")));
   });
 
@@ -437,6 +441,9 @@ async function runTests() {
       headers: { "Content-Type": "application/json; charset=utf-8", ETag: '"j1"' },
       body: JSON.stringify(payload),
     });
+    assert.strictEqual(strRes.requests[0].provider, "android-at");
+    assert.ok(strRes.requests[0].url.includes("sl=ja"), strRes.requests[0].url);
+    assert.ok(strRes.requests[0].url.includes("tl=zh-TW"), strRes.requests[0].url);
     assert.strictEqual(strRes.result.status, undefined);
     assert.strictEqual(strRes.result.headers, undefined);
     const parsedStr = JSON.parse(strRes.result.body);
@@ -454,7 +461,7 @@ async function runTests() {
     assert.strictEqual(parsedStr.lyrics.alternatives[0].language, "ko");
     assert.deepStrictEqual(parsedStr.colors, { background: 1 });
     assert.ok(strRes.logs.some((l) => /format=json mode=bilingual/.test(l)));
-    assert.ok(strRes.logs.some((l) => /translated json lyrics \(bilingual\) via dict-chrome-ex \(1 batch\(es\), ja -> zh-Hant, \d+ms\)/.test(l)));
+    assert.ok(strRes.logs.some((l) => /translated json lyrics \(bilingual\) via android-at \(1 batch\(es\), ja -> zh-Hant, \d+ms\)/.test(l)));
 
     const binRes = await runScript({
       headers: { "Content-Type": "application/json" },
@@ -529,23 +536,25 @@ async function runTests() {
     assert.strictEqual(Buffer.from(decoded.top.find((f) => f.no === 98).payload).toString("utf8"), "unknown-top-field");
     assert.strictEqual(Buffer.from(decoded.lyricsFields.find((f) => f.no === 99).payload).toString("utf8"), "unknown-lyrics-field");
     assert.ok(logs.some((l) => /format=proto mode=native lang=en lines=5 alts=\[ja\] official=\[\]/.test(l)));
-    assert.ok(logs.some((l) => /translated proto lyrics \(native\) via dict-chrome-ex \(1 batch\(es\), en -> zh-Hant, \d+ms\)/.test(l)));
+    assert.ok(logs.some((l) => /translated proto lyrics \(native\) via android-at \(1 batch\(es\), en -> zh-Hant, \d+ms\)/.test(l)));
   });
 
-  await test("falls back across all 4 Google providers (429 -> HTML CAPTCHA -> ios-it -> gtx) with single-shot android-at POST", async () => {
-    // 35 lines -> 2 parallel GET batches on dict-chrome-ex (max 30) and ios-it (max 30), 1 POST on android-at (max 120)
+  await test("falls back across all 4 Google providers (android-at 429 -> ios-it HTML CAPTCHA -> dict-chrome-ex -> gtx) with single-shot android-at POST", async () => {
+    // 35 lines -> 1 POST on android-at (max 120), 2 parallel GET batches on ios-it (max 30) and dict-chrome-ex (max 30)
     const lines = Array.from({ length: 35 }, (_, i) => makeLine(i * 100, "Line " + i));
     const input = makeColorLyrics({ language: "en", lines });
 
-    // dict-chrome-ex: 429, android-at: HTML CAPTCHA (also confirm no Referer/Origin!), ios-it: 200
+    // android-at: 429, ios-it: HTML CAPTCHA, dict-chrome-ex: 200
     const r1 = await runScript({
       body: input,
       translateHandler: (req, q) => {
-        if (req.provider === "dict-chrome-ex") return { status: 429, body: "rate limit" };
         if (req.provider === "android-at") {
           assert.strictEqual(req.method, "POST");
           assert.strictEqual(req.headers.Referer, undefined);
           assert.strictEqual(req.headers.Origin, undefined);
+          return { status: 429, body: "rate limit" };
+        }
+        if (req.provider === "ios-it") {
           return { status: 200, body: "<html><title>Sorry...</title></html>" };
         }
         return { status: 200, body: defaultGoogleBody(req.provider, q) };
@@ -553,7 +562,7 @@ async function runTests() {
     });
     assert.deepStrictEqual(
       r1.requests.map((r) => r.provider),
-      ["dict-chrome-ex", "dict-chrome-ex", "android-at", "ios-it", "ios-it"]
+      ["android-at", "ios-it", "ios-it", "dict-chrome-ex", "dict-chrome-ex"],
     );
     assert.strictEqual(r1.result.headers, undefined);
     assert.strictEqual(r1.result.status, undefined);
@@ -566,14 +575,12 @@ async function runTests() {
     const jpSixty = Array.from({ length: 60 }, (_, i) => makeLine(i * 100, "あ".repeat(10) + i));
     const rAt = await runScript({
       body: makeColorLyrics({ language: "ja", lines: jpSixty }),
-      translateHandler: (req, q) => {
-        if (req.provider === "dict-chrome-ex") return { status: 403, body: "forbidden" };
-        return { status: 200, body: defaultGoogleBody(req.provider, q) };
-      },
+      translateHandler: (req, q) => ({ status: 200, body: defaultGoogleBody(req.provider, q) }),
     });
-    const atReqs = rAt.requests.filter((r) => r.provider === "android-at");
-    assert.strictEqual(atReqs.length, 1);
-    assert.strictEqual(atReqs[0].method, "POST");
+    assert.strictEqual(rAt.requests.length, 1);
+    assert.strictEqual(rAt.requests[0].provider, "android-at");
+    assert.strictEqual(rAt.requests[0].method, "POST");
+    assert.ok(rAt.requests[0].url.includes("sl=ja"));
     const atDec = decodeColorLyrics(Buffer.from(rAt.result.body));
     assert.strictEqual(atDec.lines.length, 60);
     assert.strictEqual(atDec.lines[59].words, "あ".repeat(10) + "59\n[T]" + "あ".repeat(10) + "59");
@@ -588,7 +595,7 @@ async function runTests() {
     });
     assert.deepStrictEqual(
       rGtx.requests.map((r) => r.provider),
-      ["dict-chrome-ex", "android-at", "ios-it", "gtx"]
+      ["android-at", "ios-it", "dict-chrome-ex", "gtx"],
     );
     assert.strictEqual(decodeColorLyrics(Buffer.from(rGtx.result.body)).lines[0].words, "Beta\n[T]Beta");
   });
@@ -602,20 +609,20 @@ async function runTests() {
     assert.strictEqual(requests.length, 4);
     assert.deepStrictEqual({ ...result }, {});
     const errLog = logs.find((l) => /all providers failed/.test(l)) || "";
-    assert.ok(errLog.includes("dict-chrome-ex: HTTP 429"), errLog);
     assert.ok(errLog.includes("android-at: HTTP 429"), errLog);
     assert.ok(errLog.includes("ios-it: HTTP 429"), errLog);
+    assert.ok(errLog.includes("dict-chrome-ex: HTTP 429"), errLog);
     assert.ok(errLog.includes("gtx: HTTP 429"), errLog);
   });
 
-  await test("recognizes Spotify 9.2.x official translation_languages (field 19) and JSON translationLanguages", async () => {
-    // Exact match skips Google Translate
+  await test("recognizes Spotify 9.2.x official translation_languages (field 19) in native mode without blocking bilingual mode", async () => {
+    // Exact match skips Google Translate in native mode
     const withZhHant = makeColorLyrics({
       language: "en",
       lines: [makeLine(0, "Hello")],
       officialLanguages: ["zh-Hant", "ja"],
     });
-    const r1 = await runScript({ body: withZhHant, argument: { lang: "zh-TW" } });
+    const r1 = await runScript({ body: withZhHant, argument: { lang: "zh-TW", mode: "native" } });
     assert.strictEqual(r1.requests.length, 0);
     assert.deepStrictEqual({ ...r1.result }, {});
 
@@ -624,7 +631,7 @@ async function runTests() {
       lines: [makeLine(0, "Hello")],
       officialLanguages: ["zh-Hans", "fr"],
     });
-    const r2 = await runScript({ body: withZhHans, argument: { lang: "zh-CN" } });
+    const r2 = await runScript({ body: withZhHans, argument: { lang: "zh-CN", mode: "native" } });
     assert.strictEqual(r2.requests.length, 0);
     assert.deepStrictEqual({ ...r2.result }, {});
 
@@ -641,16 +648,72 @@ async function runTests() {
     assert.strictEqual(r3Bi.requests.length, 1);
     assert.strictEqual(decodeColorLyrics(Buffer.from(r3Bi.result.body)).lines[0].words, "Hello\n[T]Hello");
 
-    // JSON translationLanguages exact match skips Google Translate
+    // JSON translationLanguages exact match skips in native mode, translates in bilingual mode
     const jsonExact = JSON.stringify({
       lyrics: { language: "en", lines: [{ words: "Hello" }], translationLanguages: ["ja", "fr"] },
     });
-    const r4 = await runScript({ headers: { "Content-Type": "application/json" }, body: jsonExact, argument: { lang: "ja" } });
+    const r4 = await runScript({
+      headers: { "Content-Type": "application/json" },
+      body: jsonExact,
+      argument: { lang: "ja", mode: "native" },
+    });
     assert.strictEqual(r4.requests.length, 0);
     assert.deepStrictEqual({ ...r4.result }, {});
+
+    const r4Bi = await runScript({
+      headers: { "Content-Type": "application/json" },
+      body: jsonExact,
+      argument: { lang: "ja" },
+    });
+    assert.strictEqual(r4Bi.requests.length, 1);
+    assert.strictEqual(JSON.parse(r4Bi.result.body).lyrics.lines[0].words, "Hello\n[T]Hello");
   });
 
-  await test("Spotify 9.2.10 scenario (native mode): zh-Hans alternative and official list do not block zh-TW translation", async () => {
+  await test("Father Figure scenario: field-19-only official target still translates in bilingual mode while native skips", async () => {
+    const fatherFigureProto = makeColorLyrics({
+      language: "en",
+      lines: [makeLine(0, "I can protect the family"), makeLine(100, "Because my empire is bigger")],
+      officialLanguages: ["zh-Hant", "ja"],
+    });
+
+    const biRes = await runScript({ body: fatherFigureProto, argument: { lang: "zh-TW" } });
+    assert.strictEqual(biRes.requests.length, 1);
+    assert.ok(biRes.requests[0].url.includes("sl=en"));
+    assert.ok(biRes.requests[0].url.includes("tl=zh-TW"));
+    const biDec = decodeColorLyrics(Buffer.from(biRes.result.body));
+    assert.deepStrictEqual(biDec.officialLanguages, ["zh-Hant", "ja"]);
+    assert.deepStrictEqual(
+      biDec.lines.map((l) => l.words),
+      [
+        "I can protect the family\n[T]I can protect the family",
+        "Because my empire is bigger\n[T]Because my empire is bigger",
+      ],
+    );
+
+    const natRes = await runScript({ body: fatherFigureProto, argument: { lang: "zh-TW", mode: "native" } });
+    assert.strictEqual(natRes.requests.length, 0);
+    assert.deepStrictEqual({ ...natRes.result }, {});
+
+    const fatherFigureJson = JSON.stringify({
+      lyrics: {
+        language: "en",
+        lines: [{ words: "I can protect the family" }],
+        translationLanguages: ["zh-Hant"],
+      },
+    });
+    const biJsonRes = await runScript({
+      headers: { "Content-Type": "application/json" },
+      body: fatherFigureJson,
+      argument: { lang: "zh-TW" },
+    });
+    assert.strictEqual(biJsonRes.requests.length, 1);
+    assert.strictEqual(
+      JSON.parse(biJsonRes.result.body).lyrics.lines[0].words,
+      "I can protect the family\n[T]I can protect the family",
+    );
+  });
+
+  await test("Spotify 9.2.10 scenario (native mode): converts official zh-Hans alternative to zh-TW without blocking", async () => {
     const protoInput = makeColorLyrics({
       language: "en",
       lines: [makeLine(0, "Drop dead")],
@@ -661,7 +724,10 @@ async function runTests() {
     assert.strictEqual(protoRes.requests.length, 1);
     assert.strictEqual(protoRes.result.headers, undefined);
     assert.strictEqual(protoRes.result.status, undefined);
-    assert.ok(protoRes.requests[0].url.includes("tl=zh-TW"));
+    assert.ok(protoRes.requests[0].url.includes("sl=zh-CN"), protoRes.requests[0].url);
+    assert.ok(protoRes.requests[0].url.includes("tl=zh-TW"), protoRes.requests[0].url);
+    assert.strictEqual(extractQuery(protoRes.requests[0]), "去死吧");
+    assert.ok(protoRes.logs.some((l) => /from official zh-Hans/.test(l)));
     const decoded = decodeColorLyrics(Buffer.from(protoRes.result.body));
     assert.deepStrictEqual(
       decoded.alternatives.map((a) => a.language),
@@ -684,6 +750,8 @@ async function runTests() {
       argument: "lang=zh-TW&mode=native",
     });
     assert.strictEqual(jsonRes.requests.length, 1);
+    assert.ok(jsonRes.requests[0].url.includes("sl=zh-CN"));
+    assert.strictEqual(extractQuery(jsonRes.requests[0]), "去死吧");
     assert.strictEqual(jsonRes.result.headers, undefined);
     const parsedCamel = JSON.parse(jsonRes.result.body);
     assert.deepStrictEqual(
@@ -707,6 +775,7 @@ async function runTests() {
       argument: "lang=zh-TW&mode=native",
     });
     assert.strictEqual(snakeRes.requests.length, 1);
+    assert.ok(snakeRes.requests[0].url.includes("sl=zh-CN"));
     assert.strictEqual(snakeRes.result.headers, undefined);
     const parsedSnake = JSON.parse(snakeRes.result.body);
     assert.deepStrictEqual(
@@ -715,6 +784,88 @@ async function runTests() {
     );
     assert.deepStrictEqual(parsedSnake.lyrics.translation_languages, ["zh-Hant", "zh-Hans", "fr"]);
     assert.strictEqual(parsedSnake.lyrics.translationLanguages, undefined);
+  });
+
+  await test("bilingual mode reuses official zh-Hant directly, converts official zh-Hans->zh-TW (proto+JSON), handles duplicates, and falls back on error", async () => {
+    // 1. Official zh-Hant in field 9 is embedded directly with 0 Google calls (preserving per-line translations for repeated originals)
+    const protoHant = makeColorLyrics({
+      language: "en",
+      lines: [makeLine(0, "Run"), makeLine(100, "Run")],
+      alternatives: [makeAlternative("zh-Hant", ["奔跑", "逃走"])],
+      extraLyrics: [ld(17, makeLine(0, "Run"))],
+    });
+    const rHant = await runScript({ body: protoHant, argument: { lang: "zh-TW" } });
+    assert.strictEqual(rHant.requests.length, 0);
+    const decHant = decodeColorLyrics(Buffer.from(rHant.result.body));
+    assert.deepStrictEqual(decHant.lines.map((l) => l.words), ["Run\n奔跑", "Run\n逃走"]);
+    assert.deepStrictEqual(decHant.previewLines.map((l) => l.words), ["Run\n奔跑"]);
+    assert.ok(rHant.logs.some((l) => /via official-alt \(0 batch\(es\)/.test(l)));
+
+    // 2. Official zh-Hans in field 9 is converted via sl=zh-CN&tl=zh-TW in both proto and JSON
+    const protoHans = makeColorLyrics({
+      language: "en",
+      lines: [makeLine(0, "My kingdom"), makeLine(100, "My kingdom")],
+      alternatives: [makeAlternative("zh-Hans", ["我的王国", "我的帝国"])],
+    });
+    const rHans = await runScript({
+      body: protoHans,
+      argument: { lang: "zh-TW" },
+      translateHandler: (req, q) => ({
+        status: 200,
+        body: defaultGoogleBody(req.provider, q, (l) => (l === "我的王国" ? "我的王國" : "我的帝國")),
+      }),
+    });
+    assert.strictEqual(rHans.requests.length, 1);
+    assert.ok(rHans.requests[0].url.includes("sl=zh-CN"));
+    assert.ok(rHans.requests[0].url.includes("tl=zh-TW"));
+    assert.strictEqual(extractQuery(rHans.requests[0]), "我的王国\n我的帝国");
+    const decHans = decodeColorLyrics(Buffer.from(rHans.result.body));
+    assert.deepStrictEqual(decHans.lines.map((l) => l.words), ["My kingdom\n我的王國", "My kingdom\n我的帝國"]);
+    assert.ok(rHans.logs.some((l) => /from official zh-Hans/.test(l)));
+
+    const jsonHans = JSON.stringify({
+      lyrics: {
+        language: "en",
+        lines: [{ words: "My kingdom" }],
+        alternatives: [{ language: "zh-Hans", lines: ["我的王国"] }],
+      },
+    });
+    const rJsonHans = await runScript({
+      headers: { "Content-Type": "application/json" },
+      body: jsonHans,
+      argument: { lang: "zh-TW" },
+      translateHandler: (req, q) => ({
+        status: 200,
+        body: defaultGoogleBody(req.provider, q, () => "我的王國"),
+      }),
+    });
+    assert.strictEqual(rJsonHans.requests.length, 1);
+    assert.ok(rJsonHans.requests[0].url.includes("sl=zh-CN"));
+    assert.strictEqual(JSON.parse(rJsonHans.result.body).lyrics.lines[0].words, "My kingdom\n我的王國");
+
+    // 3. When official zh-Hans conversion fails, falls back cleanly to translating original English lyrics (sl=en)
+    let phase = 0;
+    const rFallback = await runScript({
+      body: protoHans,
+      argument: { lang: "zh-TW" },
+      translateHandler: (req, q) => {
+        if (req.url.includes("sl=zh-CN")) {
+          phase++;
+          return { status: 429, body: "rate limit" };
+        }
+        assert.ok(req.url.includes("sl=en"), req.url);
+        return {
+          status: 200,
+          body: defaultGoogleBody(req.provider, q, () => "我的王國（直譯）"),
+        };
+      },
+    });
+    assert.ok(phase === 4, "expected all providers tried for zh-CN before fallback, got " + phase);
+    assert.ok(rFallback.logs.some((l) => /official zh-Hans conversion failed/.test(l)));
+    assert.deepStrictEqual(
+      decodeColorLyrics(Buffer.from(rFallback.result.body)).lines.map((l) => l.words),
+      ["My kingdom\n我的王國（直譯）", "My kingdom\n我的王國（直譯）"],
+    );
   });
 
   await test("normalizes Chinese/BCP-47 tags and sets is_rtl_language for RTL targets in native mode", async () => {
@@ -760,7 +911,7 @@ async function runTests() {
     assert.strictEqual(arParsed.lyrics.alternatives[0].isRtlLanguage, true);
   });
 
-  await test("dict-chrome-ex sends repeated q params and falls back when any translation item is empty", async () => {
+  await test("dict-chrome-ex sends repeated q params and falls back to gtx when any translation item is empty", async () => {
     const input = makeColorLyrics({
       language: "en",
       lines: [makeLine(0, "First"), makeLine(100, "Second")],
@@ -768,6 +919,9 @@ async function runTests() {
     const res = await runScript({
       body: input,
       translateHandler: (req, q) => {
+        if (req.provider === "android-at" || req.provider === "ios-it") {
+          return { status: 429, body: "limited" };
+        }
         if (req.provider === "dict-chrome-ex") {
           assert.deepStrictEqual(extractQueries(req), ["First", "Second"]);
           return { status: 200, body: JSON.stringify([["第一", "en"], ["", "en"]]) };
@@ -777,7 +931,7 @@ async function runTests() {
     });
     assert.deepStrictEqual(
       res.requests.map((r) => r.provider),
-      ["dict-chrome-ex", "android-at"],
+      ["android-at", "ios-it", "dict-chrome-ex", "gtx"],
     );
     assert.strictEqual(res.result.headers, undefined);
     assert.strictEqual(res.result.status, undefined);
@@ -788,7 +942,7 @@ async function runTests() {
     );
   });
 
-  await test("Quantumult X uses $task.fetch and returns bodyBytes without headers or status", async () => {
+  await test("Quantumult X uses $task.fetch (POST on android-at) and returns bodyBytes without headers or status", async () => {
     const input = makeColorLyrics({
       language: "en",
       lines: [makeLine(10, "Sing along")],
@@ -799,7 +953,9 @@ async function runTests() {
       quanX: true,
     });
     assert.strictEqual(biRes.requests.length, 1);
-    assert.strictEqual(biRes.requests[0].method, "GET");
+    assert.strictEqual(biRes.requests[0].provider, "android-at");
+    assert.strictEqual(biRes.requests[0].method, "POST");
+    assert.strictEqual(biRes.requests[0].body, "q=Sing%20along");
     assert.strictEqual(biRes.result.status, undefined);
     assert.strictEqual(biRes.result.headers, undefined);
     assert.ok(biRes.result.bodyBytes instanceof ArrayBuffer);
@@ -865,57 +1021,83 @@ async function runTests() {
     assert.deepStrictEqual(parsedBin.lyrics.translationLanguages, ["zh-Hant"]);
   });
 
-  await test("empty lyrics.language still translates via sl=auto", async () => {
-    const input = makeColorLyrics({
+  await test("explicit sl= handles empty language, Japanese CJK lines, and pure-Latin J-Pop batches", async () => {
+    const emptyLang = makeColorLyrics({
       language: "",
       lines: [makeLine(0, "Mystery language line")],
     });
-    const { result, requests } = await runScript({ body: input, argument: { mode: "native" } });
-    assert.strictEqual(requests.length, 1);
-    assert.strictEqual(result.headers, undefined);
-    assert.ok(requests[0].url.includes("sl=auto"));
-    const decoded = decodeColorLyrics(Buffer.from(result.body));
+    const rEmpty = await runScript({ body: emptyLang, argument: { mode: "native" } });
+    assert.strictEqual(rEmpty.requests.length, 1);
+    assert.strictEqual(rEmpty.result.headers, undefined);
+    assert.ok(rEmpty.requests[0].url.includes("sl=auto"), rEmpty.requests[0].url);
+    const decoded = decodeColorLyrics(Buffer.from(rEmpty.result.body));
     assert.strictEqual(decoded.showTranslation, 1);
     assert.deepStrictEqual(decoded.alternatives[0], {
       language: "zh-Hant",
       lines: ["[T]Mystery language line"],
     });
     assert.deepStrictEqual(decoded.officialLanguages, ["zh-Hant"]);
+
+    const jaCjk = makeColorLyrics({
+      language: "ja",
+      lines: [makeLine(0, "手紙"), makeLine(100, "大丈夫")],
+    });
+    const rJa = await runScript({ body: jaCjk });
+    assert.ok(rJa.requests[0].url.includes("sl=ja"), rJa.requests[0].url);
+
+    const jaLatinOnly = makeColorLyrics({
+      language: "ja",
+      lines: [makeLine(0, "Never give up"), makeLine(100, "Into the night")],
+    });
+    const rJaLatin = await runScript({ body: jaLatinOnly });
+    assert.ok(rJaLatin.requests[0].url.includes("sl=auto"), rJaLatin.requests[0].url);
   });
 
-  await test("preserves existing official target-language alternative without calling Google", async () => {
+  await test("preserves existing official target-language alternative (skips in native, embeds in bilingual without Google)", async () => {
     const protoWithZ1 = makeColorLyrics({
       language: "en",
       lines: [makeLine(0, "Hi")],
       alternatives: [makeAlternative("z1", ["嗨"])],
     });
-    const r1 = await runScript({ body: protoWithZ1, argument: { lang: "zh-TW" } });
-    assert.strictEqual(r1.requests.length, 0);
-    assert.deepStrictEqual({ ...r1.result }, {});
+    const r1Nat = await runScript({ body: protoWithZ1, argument: { lang: "zh-TW", mode: "native" } });
+    assert.strictEqual(r1Nat.requests.length, 0);
+    assert.deepStrictEqual({ ...r1Nat.result }, {});
+
+    const r1Bi = await runScript({ body: protoWithZ1, argument: { lang: "zh-TW" } });
+    assert.strictEqual(r1Bi.requests.length, 0);
+    assert.strictEqual(decodeColorLyrics(Buffer.from(r1Bi.result.body)).lines[0].words, "Hi\n嗨");
 
     const protoWithZhHant = makeColorLyrics({
       language: "en",
       lines: [makeLine(0, "Hi")],
       alternatives: [makeAlternative("zh-Hant", ["嗨"])],
     });
-    const rHant = await runScript({ body: protoWithZhHant, argument: { lang: "zh-TW" } });
-    assert.strictEqual(rHant.requests.length, 0);
-    assert.deepStrictEqual({ ...rHant.result }, {});
+    const rHantNat = await runScript({ body: protoWithZhHant, argument: { lang: "zh-TW", mode: "native" } });
+    assert.strictEqual(rHantNat.requests.length, 0);
+    assert.deepStrictEqual({ ...rHantNat.result }, {});
+
+    const rHantBi = await runScript({ body: protoWithZhHant, argument: { lang: "zh-TW" } });
+    assert.strictEqual(rHantBi.requests.length, 0);
+    assert.strictEqual(decodeColorLyrics(Buffer.from(rHantBi.result.body)).lines[0].words, "Hi\n嗨");
 
     const protoWithZh = makeColorLyrics({
       language: "en",
       lines: [makeLine(0, "Hi")],
       alternatives: [makeAlternative("zh", ["嗨"])],
     });
-    const r2 = await runScript({ body: protoWithZh, argument: { lang: "zh-CN" } });
-    assert.strictEqual(r2.requests.length, 0);
-    assert.deepStrictEqual({ ...r2.result }, {});
+    const r2Nat = await runScript({ body: protoWithZh, argument: { lang: "zh-CN", mode: "native" } });
+    assert.strictEqual(r2Nat.requests.length, 0);
+    assert.deepStrictEqual({ ...r2Nat.result }, {});
+
+    const r2Bi = await runScript({ body: protoWithZh, argument: { lang: "zh-CN" } });
+    assert.strictEqual(r2Bi.requests.length, 0);
+    assert.strictEqual(decodeColorLyrics(Buffer.from(r2Bi.result.body)).lines[0].words, "Hi\n嗨");
   });
 
   await test("skips injection when Google translation output equals original lines", async () => {
     const input = makeColorLyrics({
       language: "en",
-      lines: [makeLine(0, "Oh yeah"), makeLine(100, "Na na")],
+      lines: [makeLine(0, "Radio"), makeLine(100, "Tempo")],
     });
     const { result, requests } = await runScript({
       body: input,
@@ -928,24 +1110,169 @@ async function runTests() {
     assert.deepStrictEqual({ ...result }, {});
   });
 
+  await test("filters vocalizations and cleans stray newlines, spurious outer quotes, and punctuation-only duplicates", async () => {
+    const input = makeColorLyrics({
+      language: "en",
+      lines: [
+        makeLine(0, "Ooh"),
+        makeLine(10, "La la la"),
+        makeLine(20, "Na na na"),
+        makeLine(30, "Hold me close"),
+        makeLine(40, 'He said "stay"'),
+        makeLine(50, "Baby!"),
+        makeLine(60, "Keep dancing"),
+      ],
+    });
+    const { result, requests } = await runScript({
+      body: input,
+      translateHandler: (req, q) => {
+        assert.strictEqual(
+          q,
+          'Hold me close\nHe said "stay"\nBaby!\nKeep dancing',
+        );
+        return {
+          status: 200,
+          body: JSON.stringify({
+            sentences: [
+              { orig: "Hold me close\n", trans: '"抱緊我"\n' },
+              { orig: 'He said "stay"\n', trans: '「他說『留下』」\n' },
+              { orig: "Baby!\n", trans: "baby\n" },
+              { orig: "Keep dancing", trans: "繼續\n跳舞" },
+            ],
+          }),
+        };
+      },
+    });
+    assert.strictEqual(requests.length, 1);
+    const dec = decodeColorLyrics(Buffer.from(result.body));
+    assert.deepStrictEqual(
+      dec.lines.map((l) => l.words),
+      [
+        "Ooh",
+        "La la la",
+        "Na na na",
+        "Hold me close\n抱緊我",
+        'He said "stay"\n他說『留下』',
+        "Baby!",
+        "Keep dancing\n繼續 跳舞",
+      ],
+    );
+
+    // Explicitly verify quoted orig keeps outer quotes while unquoted orig strips them,
+    // and stray embedded \n is collapsed on dict-chrome-ex flat output.
+    const cleanInput = makeColorLyrics({
+      language: "en",
+      lines: [
+        makeLine(0, '"Stay"'),
+        makeLine(10, "Run away"),
+        makeLine(20, "Darling!"),
+      ],
+    });
+    const rClean = await runScript({
+      store: { spotify_lyrics_provider_v1: JSON.stringify({ preferred: "dict-chrome-ex", cooldowns: {} }) },
+      body: cleanInput,
+      translateHandler: () => ({
+        status: 200,
+        body: JSON.stringify([['"留下"', "en"], ["快點\n逃走", "en"], ["darling", "en"]]),
+      }),
+    });
+    assert.deepStrictEqual(
+      decodeColorLyrics(Buffer.from(rClean.result.body)).lines.map((l) => l.words),
+      ['"Stay"\n"留下"', "Run away\n快點 逃走", "Darling!"],
+    );
+  });
+
+  await test("reconstructs multi-sentence dj=1 line boundaries and falls back on <70% coverage without cooldown", async () => {
+    // 1. Multi-sentence line split across sentences with an extra newline inside trans
+    const multiInput = makeColorLyrics({
+      language: "en",
+      lines: [makeLine(0, "Wait. Stop!"), makeLine(10, "Go home"), makeLine(20, "Stay here")],
+    });
+    const rMulti = await runScript({
+      body: multiInput,
+      translateHandler: () => ({
+        status: 200,
+        body: JSON.stringify({
+          sentences: [
+            { orig: "Wait. ", trans: "等等。\n" },
+            { orig: "Stop!\n", trans: "停！\n" },
+            { orig: "Go home\n", trans: "回家\n" },
+            { orig: "Stay here", trans: "留下來" },
+          ],
+        }),
+      }),
+    });
+    assert.strictEqual(rMulti.requests.length, 1);
+    assert.deepStrictEqual(
+      decodeColorLyrics(Buffer.from(rMulti.result.body)).lines.map((l) => l.words),
+      ["Wait. Stop!\n等等。 停！", "Go home\n回家", "Stay here\n留下來"],
+    );
+
+    // 2. Low coverage (2/4 = 50% < 70%) on android-at falls back without putting android-at in cooldown
+    const store = {};
+    const covInput = makeColorLyrics({
+      language: "en",
+      lines: [
+        makeLine(0, "Line A"),
+        makeLine(10, "Line B"),
+        makeLine(20, "Line C"),
+        makeLine(30, "Line D"),
+      ],
+    });
+    const rCov = await runScript({
+      store,
+      body: covInput,
+      translateHandler: (req, q) => {
+        if (req.provider === "android-at") {
+          return {
+            status: 200,
+            body: JSON.stringify({
+              sentences: [
+                { orig: "Line A\n", trans: "甲行\n" },
+                { orig: "Line B\n", trans: "乙行\n" },
+                { orig: "Garbled\nX\nY", trans: "亂序\n一\n二" },
+              ],
+            }),
+          };
+        }
+        return {
+          status: 200,
+          body: defaultGoogleBody(req.provider, q, (l) => "譯:" + l),
+        };
+      },
+    });
+    assert.deepStrictEqual(rCov.requests.map((r) => r.provider), ["android-at", "ios-it"]);
+    assert.deepStrictEqual(
+      decodeColorLyrics(Buffer.from(rCov.result.body)).lines.map((l) => l.words),
+      ["Line A\n譯:Line A", "Line B\n譯:Line B", "Line C\n譯:Line C", "Line D\n譯:Line D"],
+    );
+    const saved = JSON.parse(store.spotify_lyrics_provider_v1);
+    assert.strictEqual(saved.cooldowns["android-at"], undefined);
+  });
+
   await test("batch splitting limits lines (30), raw chars (1200), and CJK URL-encoded length <= 1800 on GET, and runs batches in parallel", async () => {
     const jpChars = ["あ", "い", "う"];
-    // Each 99-char Japanese line encodes to 891 chars: 2 lines fit (1785 <= 1800), 3 lines split into 2 batches (2 + 1).
+    // Each 99-char Japanese line encodes to 891 chars: 2 lines fit (1785 <= 1800), 3 lines split into 2 batches (2 + 1) on GET.
     const jpThree = jpChars.map((ch, idx) => makeLine(idx, ch.repeat(99)));
-    const resJp = await runScript({ body: makeColorLyrics({ language: "ja", lines: jpThree }) });
+    const resJp = await runScript({
+      store: { spotify_lyrics_provider_v1: JSON.stringify({ preferred: "ios-it", cooldowns: {} }) },
+      body: makeColorLyrics({ language: "ja", lines: jpThree }),
+    });
     assert.strictEqual(resJp.requests.length, 2);
-    assert.strictEqual(extractQueries(resJp.requests[0]).length, 2);
-    assert.strictEqual(extractQueries(resJp.requests[1]).length, 1);
+    assert.strictEqual(extractQueries(resJp.requests[0]).length, 1);
+    assert.strictEqual(extractQueries(resJp.requests[0])[0].split("\n").length, 2);
+    assert.strictEqual(extractQueries(resJp.requests[1])[0].split("\n").length, 1);
     for (const r of resJp.requests) {
       const encodedQ = r.url.slice(r.url.indexOf("&q=") + 3);
       assert.ok(encodedQ.length <= 1800, "encoded q exceeded 1800: " + encodedQ.length);
     }
 
-    // 6 unique 99-char Japanese lines -> 3 batches (2, 2, 2); verify all 3 run concurrently in 1 RTT
+    // 6 unique 99-char Japanese lines -> 3 batches (2, 2, 2); verify all 3 run concurrently in 1 RTT on dict-chrome-ex GET
     const jpSix = Array.from({ length: 6 }, (_, idx) => makeLine(idx, jpChars[idx % jpChars.length].repeat(98) + idx));
     let inFlight = 0;
     let maxParallel = 0;
     const resPar = await runScript({
+      store: { spotify_lyrics_provider_v1: JSON.stringify({ preferred: "dict-chrome-ex", cooldowns: {} }) },
       body: makeColorLyrics({ language: "ja", lines: jpSix }),
       translateHandler: (req, q) => {
         inFlight++;
@@ -977,43 +1304,43 @@ async function runTests() {
       store,
       body: makeColorLyrics({ language: "en", lines: [makeLine(0, "Line A")] }),
       translateHandler: (req, q) => {
-        if (req.provider === "dict-chrome-ex") return { status: 429, body: "limited" };
+        if (req.provider === "android-at") return { status: 429, body: "limited" };
         return { status: 200, body: defaultGoogleBody(req.provider, q) };
       },
     });
-    assert.deepStrictEqual(r1.requests.map((r) => r.provider), ["dict-chrome-ex", "android-at"]);
+    assert.deepStrictEqual(r1.requests.map((r) => r.provider), ["android-at", "ios-it"]);
     const saved = JSON.parse(store.spotify_lyrics_provider_v1);
-    assert.strictEqual(saved.preferred, "android-at");
-    assert.ok(saved.cooldowns["dict-chrome-ex"] > Date.now());
+    assert.strictEqual(saved.preferred, "ios-it");
+    assert.ok(saved.cooldowns["android-at"] > Date.now());
 
     const r2 = await runScript({
       store,
       body: makeColorLyrics({ language: "en", lines: [makeLine(0, "Line B")] }),
     });
-    assert.deepStrictEqual(r2.requests.map((r) => r.provider), ["android-at"]);
+    assert.deepStrictEqual(r2.requests.map((r) => r.provider), ["ios-it"]);
     assert.strictEqual(decodeColorLyrics(Buffer.from(r2.result.body)).lines[0].words, "Line B\n[T]Line B");
   });
 
-  await test("cold-start staggered hedge races different host after 450ms and cancels stalled primary without cooldown", async () => {
+  await test("cold-start staggered hedge races different host (ios-it) after 450ms and cancels stalled android-at without cooldown", async () => {
     const store = {};
     const started = Date.now();
     const res = await runScript({
       store,
       body: makeColorLyrics({ language: "en", lines: [makeLine(0, "Hedge me")] }),
       translateHandler: (req, q) => {
-        if (req.provider === "dict-chrome-ex") return { hang: true };
+        if (req.provider === "android-at") return { hang: true };
         return new Promise((resolve) => {
           setTimeout(() => resolve({ status: 200, body: defaultGoogleBody(req.provider, q) }), 20);
         });
       },
     });
     const elapsed = Date.now() - started;
-    assert.deepStrictEqual(res.requests.map((r) => r.provider), ["dict-chrome-ex", "android-at"]);
+    assert.deepStrictEqual(res.requests.map((r) => r.provider), ["android-at", "ios-it"]);
     assert.ok(elapsed >= 400 && elapsed < 1200, "expected hedge win in 400-1200ms, got " + elapsed + "ms");
     assert.strictEqual(decodeColorLyrics(Buffer.from(res.result.body)).lines[0].words, "Hedge me\n[T]Hedge me");
     const saved = JSON.parse(store.spotify_lyrics_provider_v1);
-    assert.strictEqual(saved.preferred, "android-at");
-    assert.strictEqual(saved.cooldowns["dict-chrome-ex"], undefined);
+    assert.strictEqual(saved.preferred, "ios-it");
+    assert.strictEqual(saved.cooldowns["android-at"], undefined);
   });
 
   await test("local content-hashed translation cache avoids duplicate Google calls without storing track IDs or tokens", async () => {
@@ -1034,9 +1361,15 @@ async function runTests() {
     const r3 = await runScript({ store, body: song, argument: { lang: "ja" } });
     assert.strictEqual(r3.requests.length, 1);
     assert.ok(r3.requests[0].url.includes("tl=ja"));
+
+    // Different source language produces a distinct cache key
+    const songFr = makeColorLyrics({ language: "fr", lines: [makeLine(0, "Hello cache")] });
+    const r4 = await runScript({ store, body: songFr });
+    assert.strictEqual(r4.requests.length, 1);
+    assert.ok(r4.requests[0].url.includes("sl=fr"));
   });
 
-  await test("falls back to segment source matching when newline split count differs on gtx", async () => {
+  await test("falls back to segment source matching when newline split count differs on gtx and skips empty-orig trailing segments", async () => {
     const input = makeColorLyrics({
       language: "en",
       lines: [makeLine(0, "One"), makeLine(1, "Two")],
@@ -1109,7 +1442,7 @@ async function runTests() {
     }
   });
 
-  await test("sets timeout units for Shadowrocket vs Loon and passes through within 2.8s hard budget when Google stalls", async () => {
+  await test("sets timeout units for Shadowrocket vs Loon and passes through within 3.2s hard budget when Google stalls", async () => {
     const input = makeColorLyrics({ language: "en", lines: [makeLine(0, "Slow")] });
 
     const sr = await runScript({ body: input, loon: false });
@@ -1127,7 +1460,7 @@ async function runTests() {
     });
     const elapsed = Date.now() - started;
     assert.deepStrictEqual({ ...stalled.result }, {});
-    assert.ok(elapsed >= 2400 && elapsed <= 3800, "expected ~2.8s budget exit, got " + elapsed + "ms");
+    assert.ok(elapsed >= 2700 && elapsed <= 4200, "expected ~3.2s budget exit, got " + elapsed + "ms");
     const errLog = stalled.logs.find((l) => /all providers failed/.test(l)) || "";
     assert.ok(errLog.includes("request timeout"), errLog);
     assert.ok(errLog.includes("budget exceeded"), errLog);

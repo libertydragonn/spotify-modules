@@ -8,15 +8,19 @@
  *   so Traditional Chinese works reliably on Spotify iOS 9.2.x even without an official
  *   translation button. Optional mode=native injects BCP-47 tags into alternatives (field 9)
  *   and translation_languages (field 19).
- * - Multi-endpoint Google Translate fallback chain (dict-chrome-ex -> android-at -> ios-it -> gtx)
- *   with per-provider batching (single-shot POST on android-at; compact parallel GET batches
- *   otherwise), preferred-provider memory & 5-min failure cooldown, cold-start staggered hedging
- *   (450ms), local content-hashed translation cache (no track IDs/tokens stored), and a 2.8s hard
- *   time budget so slow responses always pass through before Spotify iOS times out on 1st load.
+ * - Multi-endpoint Google Translate fallback chain (android-at POST -> ios-it -> dict-chrome-ex -> gtx)
+ *   preferring full-song context first (single-shot POST on android-at; compact parallel GET batches
+ *   otherwise), explicit sl=<sourceLang> (smart Latin fallback for ja/ko), official alternatives
+ *   reuse (embed official zh-Hant directly or convert official zh-Hans -> zh-TW), vocalization
+ *   filtering, line-boundary reconstruction with 70% alignment coverage check, preferred-provider
+ *   memory & 5-min failure cooldown, cold-start staggered hedging (450ms), local content-hashed
+ *   translation cache (no track IDs/tokens stored), and a 3.2s hard time budget so slow responses
+ *   always pass through before Spotify iOS times out on 1st load.
  * - Rewrites both LyricsLine (field 2) and preview_lines (field 17) in bilingual mode.
  * - Returns body-only via $done({ body }) / $done({ bodyBytes }) without mutating HTTP/2
  *   response headers (matching working Shadowrocket/Surge/Loon/Stash protobuf scripts).
  * - Supports both Protobuf (default) and JSON responses on:
+ *     https://spclient.spotify.com/color-lyrics/v2/(download/)track/<id>
  *     https://<region>-spclient.spotify.com/color-lyrics/v2/(download/)track/<id>
  *     https://<region>-spclient.wg.spotify.com/color-lyrics/v2/(download/)track/<id>
  *     https://spclient.wg.spotify.com/color-lyrics/v2/(download/)track/<id>
@@ -36,14 +40,14 @@
  *                        3: is_rtl_language (bool)
  *
  * Unknown and sibling fields are copied verbatim. Any error, timeout, non-200 status,
- * same-language lyrics, existing exact target-language/script translation, or unchanged
- * output passes through via $done({}).
+ * same-language lyrics, existing exact target-language/script translation (in native mode),
+ * or unchanged output passes through via $done({}).
  */
 
 const DEFAULT_LANG = "zh-TW";
 const DEFAULT_MODE = "bilingual";
 const LANG_RE = /^[a-z]{2,3}(?:-[A-Za-z]{2,4}){0,2}$/;
-const MAX_TOTAL_MS = 2800;
+const MAX_TOTAL_MS = 3200;
 const MAX_REQ_MS = 1800;
 const HEDGE_DELAY_MS = 450;
 const MIN_REMAINING_MS = 250;
@@ -65,38 +69,17 @@ const SAFARI_IOS_UA =
 
 const PROVIDERS = [
   {
-    name: "dict-chrome-ex",
-    host: "clients5.google.com",
-    method: "GET",
-    maxBatchChars: 1200,
-    maxBatchLines: 30,
-    maxEncodedQ: 1800,
-    buildUrl: function (tl, batch) {
-      return (
-        "https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=" +
-        encodeURIComponent(tl) +
-        batch
-          .map(function (line) {
-            return "&q=" + encodeURIComponent(line);
-          })
-          .join("")
-      );
-    },
-    headers: {
-      Accept: "application/json, text/plain, */*",
-      "User-Agent": CHROME_UA,
-    },
-  },
-  {
     name: "android-at",
     host: "translate.googleapis.com",
     method: "POST",
     maxBatchChars: 4000,
     maxBatchLines: 120,
     maxEncodedQ: 20000,
-    buildUrl: function (tl) {
+    buildUrl: function (sl, tl) {
       return (
-        "https://translate.googleapis.com/translate_a/single?client=at&sl=auto&tl=" +
+        "https://translate.googleapis.com/translate_a/single?client=at&sl=" +
+        encodeURIComponent(sl) +
+        "&tl=" +
         encodeURIComponent(tl) +
         "&dt=t&dj=1&ie=UTF-8&oe=UTF-8"
       );
@@ -116,9 +99,11 @@ const PROVIDERS = [
     maxBatchChars: 1200,
     maxBatchLines: 30,
     maxEncodedQ: 1800,
-    buildUrl: function (tl, batch) {
+    buildUrl: function (sl, tl, batch) {
       return (
-        "https://translate.google.com/translate_a/single?client=it&sl=auto&tl=" +
+        "https://translate.google.com/translate_a/single?client=it&sl=" +
+        encodeURIComponent(sl) +
+        "&tl=" +
         encodeURIComponent(tl) +
         "&dt=t&dj=1&ie=UTF-8&oe=UTF-8&q=" +
         encodeURIComponent(batch.join("\n"))
@@ -130,15 +115,42 @@ const PROVIDERS = [
     },
   },
   {
+    name: "dict-chrome-ex",
+    host: "clients5.google.com",
+    method: "GET",
+    maxBatchChars: 1200,
+    maxBatchLines: 30,
+    maxEncodedQ: 1800,
+    buildUrl: function (sl, tl, batch) {
+      return (
+        "https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=" +
+        encodeURIComponent(sl) +
+        "&tl=" +
+        encodeURIComponent(tl) +
+        batch
+          .map(function (line) {
+            return "&q=" + encodeURIComponent(line);
+          })
+          .join("")
+      );
+    },
+    headers: {
+      Accept: "application/json, text/plain, */*",
+      "User-Agent": CHROME_UA,
+    },
+  },
+  {
     name: "gtx",
     host: "translate.googleapis.com",
     method: "GET",
     maxBatchChars: 1200,
     maxBatchLines: 30,
     maxEncodedQ: 1800,
-    buildUrl: function (tl, batch) {
+    buildUrl: function (sl, tl, batch) {
       return (
-        "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=" +
+        "https://translate.googleapis.com/translate_a/single?client=gtx&sl=" +
+        encodeURIComponent(sl) +
+        "&tl=" +
         encodeURIComponent(tl) +
         "&dt=t&ie=UTF-8&oe=UTF-8&q=" +
         encodeURIComponent(batch.join("\n"))
@@ -284,12 +296,20 @@ function mapField(buf, no, fn) {
 // ---------------------------------------------------------------------------------------------------
 // Lyrics protobuf helpers.
 
-function decodeAlternativeLang(payload) {
+function decodeAlternative(payload) {
   const fields = parseFields(payload);
+  let language = "";
+  const lines = [];
   for (let i = 0; i < fields.length; i++) {
-    if (fields[i].no === 1 && fields[i].wire === 2) return utf8Decode(fields[i].payload);
+    const f = fields[i];
+    if (f.no === 1 && f.wire === 2) language = utf8Decode(f.payload);
+    else if (f.no === 2 && f.wire === 2) lines.push(utf8Decode(f.payload));
   }
-  return "";
+  return { language, lines };
+}
+
+function decodeAlternativeLang(payload) {
+  return decodeAlternative(payload).language;
 }
 
 function encodeAlternative(language, lines, isRtl) {
@@ -323,6 +343,7 @@ function readLyricsInfo(colorLyricsBytes) {
   const fields = parseFields(lyricsPayload);
   let language = "";
   const lines = [];
+  const alternatives = [];
   const altLanguages = [];
   const officialLanguages = [];
   const fieldNoSeen = new Set();
@@ -331,12 +352,16 @@ function readLyricsInfo(colorLyricsBytes) {
     fieldNoSeen.add(f.no);
     if (f.no === 10 && f.wire === 2) language = utf8Decode(f.payload);
     else if (f.no === 2 && f.wire === 2) lines.push(readLyricsLineWords(f.payload));
-    else if (f.no === 9 && f.wire === 2) altLanguages.push(decodeAlternativeLang(f.payload));
-    else if (f.no === 19 && f.wire === 2) officialLanguages.push(utf8Decode(f.payload));
+    else if (f.no === 9 && f.wire === 2) {
+      const alt = decodeAlternative(f.payload);
+      alternatives.push(alt);
+      altLanguages.push(alt.language);
+    } else if (f.no === 19 && f.wire === 2) officialLanguages.push(utf8Decode(f.payload));
   }
   return {
     language,
     lines,
+    alternatives,
     altLanguages,
     officialLanguages,
     fieldNos: Array.from(fieldNoSeen),
@@ -557,6 +582,56 @@ function googleLanguageCode(targetLang) {
   return raw;
 }
 
+function googleSourceLang(lang) {
+  const raw = String(lang || "").trim();
+  if (!raw) return "auto";
+  if (/^z1$/i.test(raw) || /^zh-(?:tw|hk|mo|hant)(?:-|$)/i.test(raw)) return "zh-TW";
+  if (/^zh(?:-|$)/i.test(raw)) return "zh-CN";
+  if (!LANG_RE.test(raw)) return "auto";
+  return raw.toLowerCase();
+}
+
+function effectiveBatchSourceLang(sourceLang, batch) {
+  const sl = googleSourceLang(sourceLang);
+  if (sl === "ja" || sl === "ko") {
+    const hasCjkOrKanaOrHangul = batch.some(function (line) {
+      return /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(line);
+    });
+    if (!hasCjkOrKanaOrHangul) return "auto";
+  }
+  return sl;
+}
+
+function findUsableAlternative(alternatives, targetCanonical, originalLines) {
+  if (!Array.isArray(alternatives) || !targetCanonical) return null;
+  for (let i = 0; i < alternatives.length; i++) {
+    const alt = alternatives[i];
+    if (!alt || canonicalLang(alt.language) !== targetCanonical) continue;
+    if (!Array.isArray(alt.lines) || alt.lines.length !== originalLines.length) continue;
+    let hasDiff = false;
+    for (let j = 0; j < originalLines.length; j++) {
+      const orig = String(originalLines[j] || "").trim();
+      const cand = String(alt.lines[j] || "").trim();
+      if (orig && orig !== "♪" && cand && cand !== orig) {
+        hasDiff = true;
+        break;
+      }
+    }
+    if (hasDiff) return alt;
+  }
+  return null;
+}
+
+function oppositeChineseSpec(targetCanonical) {
+  if (targetCanonical === "zh-hant") {
+    return { canonical: "zh-hans", googleSource: "zh-CN", label: "zh-Hans" };
+  }
+  if (targetCanonical === "zh-hans") {
+    return { canonical: "zh-hant", googleSource: "zh-TW", label: "zh-Hant" };
+  }
+  return null;
+}
+
 function isRtlLanguage(lang) {
   return /^(?:ar|he|iw|fa|ur)(?:-|$)/i.test(String(lang || "").trim());
 }
@@ -599,12 +674,66 @@ function isJsonResponse(headers, rawBody) {
   return false;
 }
 
+const VOCAL_FILLER_RE = /^(?:o+h+|a+h+|u+h+|e+h+|m+h*|h+m+|w+h?o+a+h*|w+o+o+(?:h+o+o+)?|y+a+h+|a+y+e+)$/i;
+const VOCAL_CHANT_RE = /^(?:la|na|da|ba|ha|tra|sha|doo)$/i;
+
+function isVocalizationOnly(line) {
+  const trimmed = String(line || "").trim();
+  if (!trimmed || trimmed === "♪") return true;
+  const tokens = trimmed.split(/[\s()[\]'".,!?~♪\-–—]+/).filter(Boolean);
+  if (tokens.length === 0) return true;
+  let allFiller = true;
+  let allChant = true;
+  for (let i = 0; i < tokens.length; i++) {
+    if (!VOCAL_FILLER_RE.test(tokens[i])) allFiller = false;
+    if (!VOCAL_CHANT_RE.test(tokens[i])) allChant = false;
+  }
+  if (allFiller) return true;
+  if (allChant && tokens.length >= 2) return true;
+  return false;
+}
+
+function normalizeComparable(str) {
+  return String(str || "")
+    .toLowerCase()
+    .replace(/[\s'"“”‘’「」『』.,!?;:()[\]\-–—~♪。，！？；：（）【】、…]+/g, "");
+}
+
+const QUOTE_PAIRS = [
+  ['"', '"'],
+  ["“", "”"],
+  ["「", "」"],
+  ["『", "』"],
+];
+
+function cleanTranslatedLine(orig, trans) {
+  const origStr = String(orig || "");
+  let cleaned = String(trans || "").replace(/\r?\n/g, " ").replace(/\s{2,}/g, " ").trim();
+  if (!cleaned) return origStr;
+  const origTrim = origStr.trim();
+  const origHasOuterQuote = QUOTE_PAIRS.some(function (pair) {
+    return origTrim.length >= 2 && origTrim.charAt(0) === pair[0] && origTrim.charAt(origTrim.length - 1) === pair[1];
+  });
+  if (!origHasOuterQuote) {
+    for (let i = 0; i < QUOTE_PAIRS.length; i++) {
+      const pair = QUOTE_PAIRS[i];
+      if (cleaned.length >= 2 && cleaned.charAt(0) === pair[0] && cleaned.charAt(cleaned.length - 1) === pair[1]) {
+        cleaned = cleaned.slice(1, -1).trim();
+        break;
+      }
+    }
+  }
+  if (!cleaned) return origStr;
+  if (normalizeComparable(cleaned) === normalizeComparable(origStr)) return origStr;
+  return cleaned;
+}
+
 function collectUniqueLines(lines) {
   const seen = new Set();
   const unique = [];
   for (let i = 0; i < lines.length; i++) {
     const trimmed = String(lines[i] || "").trim();
-    if (!trimmed || trimmed === "♪" || seen.has(trimmed)) continue;
+    if (!trimmed || trimmed === "♪" || isVocalizationOnly(trimmed) || seen.has(trimmed)) continue;
     seen.add(trimmed);
     unique.push(trimmed);
   }
@@ -793,25 +922,58 @@ function writeLyricsCache(cacheKey, uniqueLines, transMap, now) {
 }
 
 function mapJoinedOrPairs(joined, pairs, batch, transMap) {
-  let added = 0;
   const split = joined.split(/\r?\n/);
   if (split.length === batch.length) {
     for (let i = 0; i < batch.length; i++) {
-      const translated = split[i].trim();
-      transMap.set(batch[i], translated || batch[i]);
-      added++;
+      transMap.set(batch[i], cleanTranslatedLine(batch[i], split[i]));
     }
-    return added;
+    return batch.length;
   }
+
+  const batchSet = new Set(batch);
+  let origBuf = "";
+  let transBuf = "";
   for (let i = 0; i < pairs.length; i++) {
-    const src = pairs[i][0].trim();
-    const dst = pairs[i][1].trim();
-    if (src && dst) {
-      transMap.set(src, dst);
-      added++;
+    const pOrig = String(pairs[i][0] || "");
+    const pTrans = String(pairs[i][1] || "");
+    if (pOrig) {
+      origBuf += pOrig;
+      transBuf += pTrans;
+    }
+    if ((origBuf && /\r?\n$/.test(origBuf)) || i === pairs.length - 1) {
+      if (origBuf) {
+        const oClean = origBuf.replace(/\r?\n$/, "");
+        const tClean = transBuf.replace(/\r?\n$/, "");
+        const oLines = oClean.split(/\r?\n/);
+        const tLines = tClean.split(/\r?\n/);
+        if (oLines.length === tLines.length) {
+          for (let k = 0; k < oLines.length; k++) {
+            const key = oLines[k].trim();
+            if (key && batchSet.has(key)) {
+              transMap.set(key, cleanTranslatedLine(key, tLines[k]));
+            }
+          }
+        } else if (oLines.length === 1) {
+          const key = oLines[0].trim();
+          if (key && batchSet.has(key)) {
+            transMap.set(key, cleanTranslatedLine(key, tLines.join(" ")));
+          }
+        }
+        origBuf = "";
+        transBuf = "";
+      }
     }
   }
-  return added;
+
+  let matched = 0;
+  for (let i = 0; i < batch.length; i++) {
+    if (transMap.has(batch[i])) matched++;
+  }
+  if (matched === 0) return 0;
+  if (batch.length >= 3 && matched < Math.ceil(batch.length * 0.7)) {
+    throw makeControlError("low line alignment coverage (" + matched + "/" + batch.length + ")", true);
+  }
+  return matched;
 }
 
 function parseGooglePayload(bodyText, batch, transMap) {
@@ -843,9 +1005,9 @@ function parseGooglePayload(bodyText, batch, transMap) {
     if (isFlatList && data.length === batch.length) {
       for (let i = 0; i < batch.length; i++) {
         const item = data[i];
-        const itemText = String(typeof item === "string" ? item : item[0]).trim();
-        if (!itemText) throw new Error("empty translation item");
-        transMap.set(batch[i], itemText);
+        const rawText = String(typeof item === "string" ? item : item[0]).trim();
+        if (!rawText) throw new Error("empty translation item");
+        transMap.set(batch[i], cleanTranslatedLine(batch[i], rawText));
       }
       return;
     }
@@ -1015,12 +1177,13 @@ function sendHttpRequest(method, url, headers, body, timeoutMs, cancelToken) {
   return Promise.reject(new Error("no supported HTTP client available"));
 }
 
-async function runSingleBatch(provider, batch, googleLang, deadline, cancelToken) {
+async function runSingleBatch(provider, batch, sourceLang, googleLang, deadline, cancelToken) {
   if (cancelToken && cancelToken.cancelled) throw makeControlError("cancelled", true);
   const remaining = deadline - Date.now();
   if (remaining < MIN_REMAINING_MS) throw makeControlError("budget exceeded", true);
   const reqTimeoutMs = Math.min(MAX_REQ_MS, remaining);
-  const url = provider.buildUrl(googleLang, batch);
+  const sl = effectiveBatchSourceLang(sourceLang, batch);
+  const url = provider.buildUrl(sl, googleLang, batch);
   const body = provider.buildBody ? provider.buildBody(batch) : undefined;
   const resp = await sendHttpRequest(provider.method, url, provider.headers, body, reqTimeoutMs, cancelToken);
   if (resp.status !== 200) throw new Error("HTTP " + resp.status);
@@ -1029,7 +1192,7 @@ async function runSingleBatch(provider, batch, googleLang, deadline, cancelToken
   return batchMap;
 }
 
-async function translateWithProvider(providerIdx, lines, googleLang, deadline, targetMap, cancelToken) {
+async function translateWithProvider(providerIdx, lines, sourceLang, googleLang, deadline, targetMap, cancelToken) {
   const provider = PROVIDERS[providerIdx];
   const batches = buildBatches(lines, provider);
   if (batches.length === 0) throw makeControlError("no translatable batches", true);
@@ -1039,7 +1202,7 @@ async function translateWithProvider(providerIdx, lines, googleLang, deadline, t
     const chunk = batches.slice(start, start + MAX_PARALLEL_BATCHES);
     const results = await Promise.all(
       chunk.map(function (batch) {
-        return runSingleBatch(provider, batch, googleLang, deadline, cancelToken).then(
+        return runSingleBatch(provider, batch, sourceLang, googleLang, deadline, cancelToken).then(
           function (batchMap) {
             return { ok: true, batchMap };
           },
@@ -1071,9 +1234,9 @@ function mergeMap(src, dst) {
   });
 }
 
-async function translateLines(uniqueLines, googleLang, deadline) {
+async function translateLines(uniqueLines, sourceLang, googleLang, deadline) {
   const now = Date.now();
-  const cacheKey = hashCacheKey(googleLang + "\0" + uniqueLines.join("\n"));
+  const cacheKey = hashCacheKey(googleSourceLang(sourceLang) + "\0" + googleLang + "\0" + uniqueLines.join("\n"));
   const cachedMap = readLyricsCache(cacheKey, uniqueLines, now);
   if (cachedMap) {
     return { transMap: cachedMap, providerName: "cache", batchCount: 0 };
@@ -1148,7 +1311,7 @@ async function translateLines(uniqueLines, googleLang, deadline) {
         const hedgeTimer = setTimeout(function () {
           if (winner || primaryDone) return;
           hedgeLaunched = true;
-          translateWithProvider(hedgeIdx, uniqueLines, googleLang, deadline, hedgeMap, hedgeCancel).then(
+          translateWithProvider(hedgeIdx, uniqueLines, sourceLang, googleLang, deadline, hedgeMap, hedgeCancel).then(
             function (res) {
               hedgeDone = true;
               if (!winner) {
@@ -1165,7 +1328,7 @@ async function translateLines(uniqueLines, googleLang, deadline) {
           );
         }, HEDGE_DELAY_MS);
 
-        translateWithProvider(primaryIdx, uniqueLines, googleLang, deadline, primaryMap, primaryCancel).then(
+        translateWithProvider(primaryIdx, uniqueLines, sourceLang, googleLang, deadline, primaryMap, primaryCancel).then(
           function (res) {
             primaryDone = true;
             clearTimeout(hedgeTimer);
@@ -1215,7 +1378,7 @@ async function translateLines(uniqueLines, googleLang, deadline) {
     const provider = PROVIDERS[idx];
     const token = createCancelToken();
     try {
-      const res = await translateWithProvider(idx, remainingLines, googleLang, deadline, transMap, token);
+      const res = await translateWithProvider(idx, remainingLines, sourceLang, googleLang, deadline, transMap, token);
       return finishSuccess(res.providerName, res.batchCount);
     } catch (e) {
       recordFailure(provider.name, e);
@@ -1224,6 +1387,126 @@ async function translateLines(uniqueLines, googleLang, deadline) {
 
   saveProviderState(state);
   throw new Error("all providers failed: " + failures.join("; "));
+}
+
+function buildFirstOccurrenceMap(originalLines, translatedLines) {
+  const map = new Map();
+  for (let i = 0; i < originalLines.length; i++) {
+    const key = String(originalLines[i] || "").trim();
+    if (key && !map.has(key)) map.set(key, translatedLines[i]);
+  }
+  return map;
+}
+
+function hasLineChanges(originalLines, translatedLines) {
+  for (let i = 0; i < originalLines.length; i++) {
+    if (translatedLines[i] !== originalLines[i]) return true;
+  }
+  return false;
+}
+
+async function resolveTranslatedLines(
+  sourceLang,
+  originalLines,
+  alternatives,
+  officialLanguages,
+  targetLang,
+  spotifyLang,
+  googleLang,
+  mode,
+  deadline,
+) {
+  const targetCanonical = canonicalLang(targetLang);
+  const altLanguages = (Array.isArray(alternatives) ? alternatives : []).map(function (alt) {
+    return alt && alt.language ? String(alt.language) : "";
+  });
+
+  if (mode === "native") {
+    if (hasExactTargetLanguage(altLanguages, targetLang)) {
+      return { skip: true, reason: "official target alternative already present" };
+    }
+    if (hasExactTargetLanguage(officialLanguages, targetLang)) {
+      return {
+        skip: true,
+        reason: "official translation for " + spotifyLang + " already available in Spotify menu",
+      };
+    }
+  } else {
+    // Step A (bilingual): reuse Spotify's exact target-language alternative directly if present,
+    // without skipping on field 19 (translation_languages) alone.
+    const exactAlt = findUsableAlternative(alternatives, targetCanonical, originalLines);
+    if (exactAlt) {
+      const exactLines = originalLines.map(function (orig, i) {
+        return cleanTranslatedLine(orig, exactAlt.lines[i]);
+      });
+      if (hasLineChanges(originalLines, exactLines)) {
+        return {
+          translatedLines: exactLines,
+          transMap: buildFirstOccurrenceMap(originalLines, exactLines),
+          providerName: "official-alt",
+          batchCount: 0,
+          sourceNote: "",
+        };
+      }
+    }
+  }
+
+  // Step B (both modes): convert official opposite Chinese script (e.g. zh-Hans -> zh-TW) when available.
+  const opp = oppositeChineseSpec(targetCanonical);
+  const oppAlt = opp ? findUsableAlternative(alternatives, opp.canonical, originalLines) : null;
+  if (oppAlt) {
+    const oppUnique = collectUniqueLines(oppAlt.lines);
+    if (oppUnique.length > 0 && canTranslateAny(oppUnique)) {
+      try {
+        const conv = await translateLines(oppUnique, opp.googleSource, googleLang, deadline);
+        const convLines = originalLines.map(function (orig, i) {
+          const srcLine = String(oppAlt.lines[i] || "");
+          const srcKey = srcLine.trim();
+          const cand = srcKey && conv.transMap.has(srcKey) ? conv.transMap.get(srcKey) : srcLine;
+          return cleanTranslatedLine(orig, cand);
+        });
+        if (hasLineChanges(originalLines, convLines)) {
+          return {
+            translatedLines: convLines,
+            transMap: buildFirstOccurrenceMap(originalLines, convLines),
+            providerName: conv.providerName,
+            batchCount: conv.batchCount,
+            sourceNote: "official " + opp.label,
+          };
+        }
+      } catch (e) {
+        console.log(
+          "spotify-lyrics: official " +
+            opp.label +
+            " conversion failed (" +
+            (e && e.message ? e.message : e) +
+            "), falling back to source lyrics",
+        );
+      }
+    }
+  }
+
+  // Step C: translate original lyrics using explicit sourceLang.
+  const unique = collectUniqueLines(originalLines);
+  if (unique.length === 0 || !canTranslateAny(unique)) {
+    return { skip: true, reason: "no translatable lines" };
+  }
+  const translated = await translateLines(unique, sourceLang, googleLang, deadline);
+  const translatedLines = originalLines.map(function (w) {
+    const key = String(w || "").trim();
+    const cand = translated.transMap.has(key) ? translated.transMap.get(key) : w;
+    return cleanTranslatedLine(w, cand);
+  });
+  if (!hasLineChanges(originalLines, translatedLines)) {
+    return { skip: true, reason: "translation unchanged" };
+  }
+  return {
+    translatedLines,
+    transMap: buildFirstOccurrenceMap(originalLines, translatedLines),
+    providerName: translated.providerName,
+    batchCount: translated.batchCount,
+    sourceNote: "",
+  };
 }
 
 function finishBinary(bytes, isQuanX) {
@@ -1335,44 +1618,38 @@ async function main() {
       console.log("spotify-lyrics: source language matches " + targetLang + ", pass-through");
       return $done({});
     }
-    if (hasExactTargetLanguage(existingLangs, targetLang)) {
-      console.log("spotify-lyrics: official target alternative already present, pass-through");
-      return $done({});
-    }
-    if (hasExactTargetLanguage(officialLangs, targetLang)) {
-      console.log("spotify-lyrics: official translation for " + spotifyLang + " already available in Spotify menu, pass-through");
-      return $done({});
-    }
 
     const originalLines = lyrics.lines.map(function (line) {
       return line && typeof line.words === "string" ? line.words : "";
     });
-    const unique = collectUniqueLines(originalLines);
-    if (unique.length === 0 || !canTranslateAny(unique)) return $done({});
-
-    const translated = await translateLines(unique, googleLang, deadline);
-    const translatedLines = originalLines.map(function (w) {
-      const key = w.trim();
-      return translated.transMap.has(key) ? translated.transMap.get(key) : w;
-    });
-    const changed = translatedLines.some(function (t, i) {
-      return t !== originalLines[i];
-    });
-    if (!changed) {
-      console.log("spotify-lyrics: translation unchanged, pass-through");
+    const resolved = await resolveTranslatedLines(
+      lyrics.language,
+      originalLines,
+      existing,
+      officialLangs,
+      targetLang,
+      spotifyLang,
+      googleLang,
+      mode,
+      deadline,
+    );
+    if (resolved.skip) {
+      if (resolved.reason !== "no translatable lines") {
+        console.log("spotify-lyrics: " + resolved.reason + ", pass-through");
+      }
       return $done({});
     }
 
     if (mode === "bilingual") {
       const wasSyllableSynced = lyrics.syncType === "SYLLABLE_SYNCED";
       if (wasSyllableSynced) lyrics.syncType = "LINE_SYNCED";
-      applyJsonBilingualLines(lyrics.lines, translated.transMap, wasSyllableSynced);
-      applyJsonBilingualLines(lyrics.previewLines, translated.transMap, wasSyllableSynced);
+      applyJsonBilingualLines(lyrics.lines, resolved.transMap, wasSyllableSynced);
+      applyJsonBilingualLines(lyrics.previewLines, resolved.transMap, wasSyllableSynced);
     } else {
       const kept = existing.filter(function (alt) {
         return !alt || String(alt.language || "").toLowerCase() !== spotifyLang.toLowerCase();
       });
-      const newAlt = { language: spotifyLang, lines: translatedLines };
+      const newAlt = { language: spotifyLang, lines: resolved.translatedLines };
       if (isRtlLanguage(spotifyLang)) newAlt.isRtlLanguage = true;
       lyrics.alternatives = [newAlt].concat(kept);
       if (Array.isArray(lyrics.translation_languages) && !Array.isArray(lyrics.translationLanguages)) {
@@ -1390,13 +1667,14 @@ async function main() {
       "spotify-lyrics: translated json lyrics (" +
         mode +
         ") via " +
-        translated.providerName +
+        resolved.providerName +
         " (" +
-        translated.batchCount +
+        resolved.batchCount +
         " batch(es), " +
         (lyrics.language || "auto") +
         " -> " +
         spotifyLang +
+        (resolved.sourceNote ? ", from " + resolved.sourceNote : "") +
         ", " +
         (Date.now() - started) +
         "ms)",
@@ -1437,35 +1715,29 @@ async function main() {
     console.log("spotify-lyrics: source language matches " + targetLang + ", pass-through");
     return $done({});
   }
-  if (hasExactTargetLanguage(info.altLanguages, targetLang)) {
-    console.log("spotify-lyrics: official target alternative already present, pass-through");
-    return $done({});
-  }
-  if (hasExactTargetLanguage(info.officialLanguages, targetLang)) {
-    console.log("spotify-lyrics: official translation for " + spotifyLang + " already available in Spotify menu, pass-through");
-    return $done({});
-  }
 
-  const unique = collectUniqueLines(info.lines);
-  if (unique.length === 0 || !canTranslateAny(unique)) return $done({});
-
-  const translated = await translateLines(unique, googleLang, deadline);
-  const translatedLines = info.lines.map(function (w) {
-    const key = w.trim();
-    return translated.transMap.has(key) ? translated.transMap.get(key) : w;
-  });
-  const changed = translatedLines.some(function (t, i) {
-    return t !== info.lines[i];
-  });
-  if (!changed) {
-    console.log("spotify-lyrics: translation unchanged, pass-through");
+  const resolved = await resolveTranslatedLines(
+    info.language,
+    info.lines,
+    info.alternatives,
+    info.officialLanguages,
+    targetLang,
+    spotifyLang,
+    googleLang,
+    mode,
+    deadline,
+  );
+  if (resolved.skip) {
+    if (resolved.reason !== "no translatable lines") {
+      console.log("spotify-lyrics: " + resolved.reason + ", pass-through");
+    }
     return $done({});
   }
 
   const outBytes =
     mode === "bilingual"
-      ? injectBilingualProto(binaryBody, info.lines, translatedLines, translated.transMap)
-      : injectAlternativeProto(binaryBody, spotifyLang, translatedLines);
+      ? injectBilingualProto(binaryBody, info.lines, resolved.translatedLines, resolved.transMap)
+      : injectAlternativeProto(binaryBody, spotifyLang, resolved.translatedLines);
   if (!outBytes) {
     console.log("spotify-lyrics: failed to locate lyrics field, pass-through");
     return $done({});
@@ -1474,13 +1746,14 @@ async function main() {
     "spotify-lyrics: translated proto lyrics (" +
       mode +
       ") via " +
-      translated.providerName +
+      resolved.providerName +
       " (" +
-      translated.batchCount +
+      resolved.batchCount +
       " batch(es), " +
       (info.language || "auto") +
       " -> " +
       spotifyLang +
+      (resolved.sourceNote ? ", from " + resolved.sourceNote : "") +
       ", " +
       (Date.now() - started) +
       "ms)",

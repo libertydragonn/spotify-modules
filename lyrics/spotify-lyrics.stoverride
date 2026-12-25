@@ -3,6 +3,7 @@ desc: 必須開啟 MITM HTTPS 解密（並安裝信任 CA 憑證）與可連線 
 
 http:
   mitm:
+    - 'spclient.spotify.com'
     - 'spclient.wg.spotify.com'
     - '*-spclient.spotify.com'
     - '*-spclient.wg.spotify.com'
