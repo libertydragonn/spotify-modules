@@ -9,6 +9,7 @@
 
 [Argument]
 lang = select,"zh-TW","zh-CN","en","ja","ko","fr","de","es",tag=Target language,desc=Target language code for Google Translate (default zh-TW)
+mode = select,"bilingual","native",tag=Display mode,desc=bilingual (inline original + translation, recommended for iOS Traditional Chinese) or native (Spotify translation menu)
 
 [Rule]
 AND,((DOMAIN-SUFFIX, spotify.com), (PROTOCOL, QUIC)),REJECT
@@ -20,4 +21,4 @@ AND,((DOMAIN-SUFFIX, spotify.com), (PROTOCOL, QUIC)),REJECT
 hostname = spclient.wg.spotify.com, *-spclient.spotify.com, *-spclient.wg.spotify.com
 
 [Script]
-http-response ^https:\/\/(?:[\w-]+-)?spclient(?:\.wg)?\.spotify\.com(?::443)?\/color-lyrics\/v2\/(?:download\/)?track\/ script-path=https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/scripts/spotify-lyrics.js, requires-body=true, binary-body-mode=true, timeout=15, argument=[{lang}], tag=Spotify Lyrics Translate
+http-response ^https:\/\/(?:[\w-]+-)?spclient(?:\.wg)?\.spotify\.com(?::443)?\/color-lyrics\/v2\/(?:download\/)?track\/ script-path=https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/scripts/spotify-lyrics.js, requires-body=true, binary-body-mode=true, timeout=15, argument=[{lang},{mode}], tag=Spotify Lyrics Translate

@@ -13,7 +13,7 @@ http:
       require-body: true
       binary-mode: true
       timeout: 15
-      argument: lang=zh-TW
+      argument: lang=zh-TW&mode=bilingual
 
 script-providers:
   spotify_lyrics_translate:
