@@ -5,8 +5,14 @@
 #!arguments=lang:zh-TW
 #!arguments-desc=lang: 目標翻譯語言代碼（預設 zh-TW，可改為 zh-CN、en、ja、ko 等）
 
+[Rule]
+AND,((DOMAIN-SUFFIX,spotify.com),(PROTOCOL,QUIC)),REJECT
+
+[Header Rewrite]
+http-request ^https:\/\/(?:[\w-]+-)?spclient(?:\.wg)?\.spotify\.com(?::443)?\/color-lyrics\/v2\/track\/ header-del if-none-match
+
 [Script]
-Spotify 歌詞翻譯 = type=http-response, pattern=^https:\/\/(?:spclient\.wg|[\w-]+-spclient)\.spotify\.com(?::443)?\/color-lyrics\/v2\/track\/, script-path=https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/scripts/spotify-lyrics.js, requires-body=true, binary-body-mode=true, max-size=0, timeout=15, argument=lang={{{lang}}}
+Spotify 歌詞翻譯 = type=http-response, pattern=^https:\/\/(?:[\w-]+-)?spclient(?:\.wg)?\.spotify\.com(?::443)?\/color-lyrics\/v2\/track\/, script-path=https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/scripts/spotify-lyrics.js, requires-body=true, binary-body-mode=true, max-size=2097152, timeout=15, argument=lang={{{lang}}}
 
 [MITM]
-hostname = %APPEND% spclient.wg.spotify.com, *-spclient.spotify.com
+hostname = %APPEND% spclient.wg.spotify.com, *-spclient.spotify.com, *-spclient.wg.spotify.com

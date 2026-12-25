@@ -5,8 +5,9 @@ http:
   mitm:
     - 'spclient.wg.spotify.com'
     - '*-spclient.spotify.com'
+    - '*-spclient.wg.spotify.com'
   script:
-    - match: ^https:\/\/(?:spclient\.wg|[\w-]+-spclient)\.spotify\.com(?::443)?\/color-lyrics\/v2\/track\/
+    - match: ^https:\/\/(?:[\w-]+-)?spclient(?:\.wg)?\.spotify\.com(?::443)?\/color-lyrics\/v2\/track\/
       name: spotify_lyrics_translate
       type: response
       require-body: true

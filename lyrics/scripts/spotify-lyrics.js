@@ -4,25 +4,28 @@
  *
  * Supports both Protobuf (default) and JSON responses on:
  *   https://<region>-spclient.spotify.com/color-lyrics/v2/track/<id>
+ *   https://<region>-spclient.wg.spotify.com/color-lyrics/v2/track/<id>
  *   https://spclient.wg.spotify.com/color-lyrics/v2/track/<id>
  *
- * Privacy: ONLY deduplicated lyric text lines are sent to translate.googleapis.com via POST.
- * Spotify headers, cookies, Authorization tokens, and track IDs are never forwarded.
+ * Privacy: ONLY deduplicated lyric text lines are sent to translate.googleapis.com via chunked
+ * cookieless GET requests. Spotify headers, cookies, Authorization tokens, and track IDs are never forwarded.
  *
  * ColorLyricsResponse wire schema:
  *   ColorLyricsResponse  1: LyricsResponse
- *   LyricsResponse       2: LyricsLine (repeated)  9: Alternative (repeated)  10: language (string)
+ *   LyricsResponse       2: LyricsLine (repeated)  8: showTranslation (bool)
+ *                        9: Alternative (repeated) 10: language (string)
  *   LyricsLine           2: words (string)
  *   Alternative          1: language (string)      2: lines (repeated string)
  *
  * Unknown and sibling fields are copied verbatim. Any error, non-200 status, same-language
- * lyrics, or unsupported layout passes through unchanged via $done({}).
+ * lyrics, existing official translation, or unchanged output passes through via $done({}).
  */
 
 const DEFAULT_LANG = "zh-TW";
 const LANG_RE = /^[a-z]{2,3}(?:-[A-Za-z]{2,4})?$/;
-const MAX_BATCH_CHARS = 1800;
-const MAX_BATCH_LINES = 50;
+const MAX_BATCH_CHARS = 800;
+const MAX_BATCH_LINES = 30;
+const MAX_ENCODED_Q = 1800;
 
 // ---------------------------------------------------------------------------------------------------
 // Minimal protobuf wire-format helpers (wire types 0, 1, 2, 5).
@@ -98,6 +101,10 @@ function encodeLengthDelimited(no, payload) {
     new Uint8Array(writeVarint(payload.length)),
     payload,
   ]);
+}
+
+function encodeVarintField(no, value) {
+  return new Uint8Array(writeVarint(no * 8).concat(writeVarint(value)));
 }
 
 function utf8Encode(str) {
@@ -190,15 +197,18 @@ function readLyricsInfo(colorLyricsBytes) {
   const fields = parseFields(lyricsPayload);
   let language = "";
   const lines = [];
+  const altLanguages = [];
   for (let i = 0; i < fields.length; i++) {
     const f = fields[i];
     if (f.no === 10 && f.wire === 2) language = utf8Decode(f.payload);
     else if (f.no === 2 && f.wire === 2) lines.push(readLyricsLineWords(f.payload));
+    else if (f.no === 9 && f.wire === 2) altLanguages.push(decodeAlternativeLang(f.payload));
   }
-  return { language, lines };
+  return { language, lines, altLanguages };
 }
 
 function injectAlternativeProto(colorLyricsBytes, altLang, translatedLines) {
+  const showTranslationField = encodeVarintField(8, 1);
   const newAltField = encodeLengthDelimited(9, encodeAlternative(altLang, translatedLines));
   const result = mapField(colorLyricsBytes, 1, function (lyricsPayload) {
     const fields = parseFields(lyricsPayload);
@@ -206,8 +216,10 @@ function injectAlternativeProto(colorLyricsBytes, altLang, translatedLines) {
     let inserted = false;
     for (let i = 0; i < fields.length; i++) {
       const f = fields[i];
+      if (f.no === 8 && f.wire === 0) continue;
       if (f.no === 9 && f.wire === 2) {
         if (!inserted) {
+          out.push(showTranslationField);
           out.push(newAltField);
           inserted = true;
         }
@@ -219,14 +231,17 @@ function injectAlternativeProto(colorLyricsBytes, altLang, translatedLines) {
         out.push(f.raw);
       }
     }
-    if (!inserted) out.push(newAltField);
+    if (!inserted) {
+      out.push(showTranslationField);
+      out.push(newAltField);
+    }
     return concat(out);
   });
   return result.hit ? result.bytes : null;
 }
 
 // ---------------------------------------------------------------------------------------------------
-// Argument, language, and format helpers.
+// Argument, language, header, and format helpers.
 
 function headerValue(headers, name) {
   if (!headers) return "";
@@ -236,6 +251,29 @@ function headerValue(headers, name) {
     if (keys[i].toLowerCase() === target) return String(headers[keys[i]]);
   }
   return "";
+}
+
+function buildResponseHeaders(origHeaders, isJson) {
+  const headers = Object.assign({}, origHeaders || {});
+  const drop = {
+    "content-length": true,
+    "content-encoding": true,
+    "transfer-encoding": true,
+    etag: true,
+    "cache-control": true,
+  };
+  let hasContentType = false;
+  const keys = Object.keys(headers);
+  for (let i = 0; i < keys.length; i++) {
+    const lower = keys[i].toLowerCase();
+    if (drop[lower]) delete headers[keys[i]];
+    else if (lower === "content-type") hasContentType = true;
+  }
+  headers["Cache-Control"] = "private, no-store";
+  if (!hasContentType) {
+    headers["Content-Type"] = isJson ? "application/json; charset=utf-8" : "application/x-protobuf";
+  }
+  return headers;
 }
 
 function resolveTargetLang() {
@@ -258,7 +296,9 @@ function baseLanguage(lang) {
 }
 
 function alternativeLanguageCode(targetLang) {
-  return targetLang.toLowerCase().startsWith("zh") ? "z1" : targetLang.toLowerCase();
+  if (/^zh-(?:tw|hk|mo|hant)$/i.test(targetLang)) return "z1";
+  if (/^zh(?:-|$)/i.test(targetLang)) return "zh";
+  return targetLang.toLowerCase();
 }
 
 function toBytes(body) {
@@ -282,6 +322,14 @@ function isJsonResponse(headers, rawBody) {
   return false;
 }
 
+function hasTargetAlternative(altLanguages, targetLang) {
+  const targetBase = baseLanguage(targetLang);
+  for (let i = 0; i < altLanguages.length; i++) {
+    if (baseLanguage(altLanguages[i]) === targetBase) return true;
+  }
+  return false;
+}
+
 function collectUniqueLines(lines) {
   const seen = new Set();
   const unique = [];
@@ -298,16 +346,25 @@ function buildBatches(lines) {
   const batches = [];
   let current = [];
   let chars = 0;
+  let encodedChars = 0;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    const added = line.length + (current.length > 0 ? 1 : 0);
-    if (current.length > 0 && (current.length >= MAX_BATCH_LINES || chars + added > MAX_BATCH_CHARS)) {
+    const lineEncoded = encodeURIComponent(line).length;
+    if (lineEncoded > MAX_ENCODED_Q) continue;
+    const addedRaw = line.length + (current.length > 0 ? 1 : 0);
+    const addedEncoded = lineEncoded + (current.length > 0 ? 3 : 0);
+    if (
+      current.length > 0 &&
+      (current.length >= MAX_BATCH_LINES || chars + addedRaw > MAX_BATCH_CHARS || encodedChars + addedEncoded > MAX_ENCODED_Q)
+    ) {
       batches.push(current);
       current = [];
       chars = 0;
+      encodedChars = 0;
     }
     current.push(line);
     chars += current.length === 1 ? line.length : line.length + 1;
+    encodedChars += current.length === 1 ? lineEncoded : lineEncoded + 3;
   }
   if (current.length > 0) batches.push(current);
   return batches;
@@ -341,20 +398,20 @@ function parseGoogleResponse(bodyText, batch, transMap) {
   }
 }
 
-function postGoogleTranslate(url, body) {
+function getGoogleTranslate(url) {
   const headers = {
-    "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
     Accept: "application/json, text/plain, */*",
+    Referer: "https://translate.google.com",
   };
   if (typeof $task !== "undefined" && typeof $task.fetch === "function") {
-    return $task.fetch({ url, method: "POST", headers, body }).then(function (resp) {
+    return $task.fetch({ url, method: "GET", headers }).then(function (resp) {
       const status = resp && resp.statusCode !== undefined ? resp.statusCode : resp && resp.status;
       return { status, body: resp ? resp.body : "" };
     });
   }
-  if (typeof $httpClient !== "undefined" && typeof $httpClient.post === "function") {
+  if (typeof $httpClient !== "undefined" && typeof $httpClient.get === "function") {
     return new Promise(function (resolve, reject) {
-      $httpClient.post({ url, headers, body }, function (err, resp, data) {
+      $httpClient.get({ url, headers, "auto-cookie": false }, function (err, resp, data) {
         if (err) return reject(err);
         const status = resp && resp.status !== undefined ? resp.status : resp && resp.statusCode;
         resolve({ status, body: data });
@@ -365,16 +422,16 @@ function postGoogleTranslate(url, body) {
 }
 
 async function translateLines(uniqueLines, targetLang) {
-  const url =
+  const baseUrl =
     "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=" +
     encodeURIComponent(targetLang) +
-    "&dt=t&ie=UTF-8&oe=UTF-8";
+    "&dt=t&ie=UTF-8&oe=UTF-8&q=";
   const batches = buildBatches(uniqueLines);
   const transMap = new Map();
   for (let i = 0; i < batches.length; i++) {
     const batch = batches[i];
-    const formBody = "q=" + encodeURIComponent(batch.join("\n"));
-    const resp = await postGoogleTranslate(url, formBody);
+    const url = baseUrl + encodeURIComponent(batch.join("\n"));
+    const resp = await getGoogleTranslate(url);
     if (resp.status !== 200) {
       throw new Error("Google Translate HTTP " + resp.status);
     }
@@ -383,11 +440,14 @@ async function translateLines(uniqueLines, targetLang) {
   return transMap;
 }
 
-function finishBinary(bytes, isQuanX) {
+function finishBinary(headers, bytes, isQuanX) {
   if (isQuanX) {
-    $done({ bodyBytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) });
+    $done({
+      headers,
+      bodyBytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+    });
   } else {
-    $done({ body: bytes });
+    $done({ headers, body: bytes });
   }
 }
 
@@ -416,12 +476,20 @@ async function main() {
 
     const obj = JSON.parse(text);
     const lyrics = obj && obj.lyrics;
-    if (!lyrics || !lyrics.language || !Array.isArray(lyrics.lines) || lyrics.lines.length === 0) {
-      console.log("spotify-lyrics: missing lyrics language or lines, pass-through");
+    if (!lyrics || !Array.isArray(lyrics.lines) || lyrics.lines.length === 0) {
+      console.log("spotify-lyrics: missing lyrics lines, pass-through");
       return $done({});
     }
-    if (baseLanguage(lyrics.language) === baseLanguage(targetLang)) {
+    if (lyrics.language && baseLanguage(lyrics.language) === baseLanguage(targetLang)) {
       console.log("spotify-lyrics: source language matches " + targetLang + ", pass-through");
+      return $done({});
+    }
+    const existing = Array.isArray(lyrics.alternatives) ? lyrics.alternatives : [];
+    const existingLangs = existing.map(function (alt) {
+      return alt && alt.language ? String(alt.language) : "";
+    });
+    if (hasTargetAlternative(existingLangs, targetLang)) {
+      console.log("spotify-lyrics: official target translation already present, pass-through");
       return $done({});
     }
 
@@ -429,24 +497,32 @@ async function main() {
       return line && typeof line.words === "string" ? line.words : "";
     });
     const unique = collectUniqueLines(originalLines);
-    if (unique.length === 0) return $done({});
+    if (unique.length === 0 || buildBatches(unique).length === 0) return $done({});
 
     const transMap = await translateLines(unique, targetLang);
     const translatedLines = originalLines.map(function (w) {
       const key = w.trim();
       return transMap.has(key) ? transMap.get(key) : w;
     });
+    const changed = translatedLines.some(function (t, i) {
+      return t !== originalLines[i];
+    });
+    if (!changed) {
+      console.log("spotify-lyrics: translation unchanged, pass-through");
+      return $done({});
+    }
 
-    const existing = Array.isArray(lyrics.alternatives) ? lyrics.alternatives : [];
     const kept = existing.filter(function (alt) {
       return !alt || String(alt.language || "").toLowerCase() !== altLang.toLowerCase();
     });
     lyrics.alternatives = [{ language: altLang, lines: translatedLines }].concat(kept);
+    lyrics.showTranslation = true;
 
-    console.log("spotify-lyrics: translated JSON lyrics (" + lyrics.language + " -> " + targetLang + ")");
+    const outHeaders = buildResponseHeaders($response.headers, true);
+    console.log("spotify-lyrics: translated JSON lyrics (" + (lyrics.language || "auto") + " -> " + targetLang + ")");
     const outText = JSON.stringify(obj);
-    if (bodyIsString) return $done({ body: outText });
-    return finishBinary(utf8Encode(outText), isQuanX);
+    if (bodyIsString) return $done({ headers: outHeaders, body: outText });
+    return finishBinary(outHeaders, utf8Encode(outText), isQuanX);
   }
 
   const binaryBody = toBytes(rawBody);
@@ -456,31 +532,43 @@ async function main() {
   }
 
   const info = readLyricsInfo(binaryBody);
-  if (!info || !info.language || info.lines.length === 0) {
-    console.log("spotify-lyrics: missing lyrics language or lines, pass-through");
+  if (!info || info.lines.length === 0) {
+    console.log("spotify-lyrics: missing lyrics lines, pass-through");
     return $done({});
   }
-  if (baseLanguage(info.language) === baseLanguage(targetLang)) {
+  if (info.language && baseLanguage(info.language) === baseLanguage(targetLang)) {
     console.log("spotify-lyrics: source language matches " + targetLang + ", pass-through");
+    return $done({});
+  }
+  if (hasTargetAlternative(info.altLanguages, targetLang)) {
+    console.log("spotify-lyrics: official target translation already present, pass-through");
     return $done({});
   }
 
   const unique = collectUniqueLines(info.lines);
-  if (unique.length === 0) return $done({});
+  if (unique.length === 0 || buildBatches(unique).length === 0) return $done({});
 
   const transMap = await translateLines(unique, targetLang);
   const translatedLines = info.lines.map(function (w) {
     const key = w.trim();
     return transMap.has(key) ? transMap.get(key) : w;
   });
+  const changed = translatedLines.some(function (t, i) {
+    return t !== info.lines[i];
+  });
+  if (!changed) {
+    console.log("spotify-lyrics: translation unchanged, pass-through");
+    return $done({});
+  }
 
   const outBytes = injectAlternativeProto(binaryBody, altLang, translatedLines);
   if (!outBytes) {
     console.log("spotify-lyrics: failed to locate lyrics field, pass-through");
     return $done({});
   }
-  console.log("spotify-lyrics: translated protobuf lyrics (" + info.language + " -> " + targetLang + ")");
-  finishBinary(outBytes, isQuanX);
+  const outHeaders = buildResponseHeaders($response.headers, false);
+  console.log("spotify-lyrics: translated protobuf lyrics (" + (info.language || "auto") + " -> " + targetLang + ")");
+  finishBinary(outHeaders, outBytes, isQuanX);
 }
 
 main().catch(function (e) {
