@@ -1,5 +1,5 @@
 #!name = Spotify Lyrics Translation (Google / AI)
-#!desc = Requires MITM HTTPS decryption (with a trusted CA certificate) and a proxy node that can reach Google. Free Google Translate by default (no key required). Optional keys enable: Google Gemini (gemini-helium -> gemini-3.5-flash-lite -> gemini-3.1-flash-lite) -> OpenRouter (openrouter/free) -> Cloudflare Workers AI -> Google Translate fallback.
+#!desc = Requires MITM HTTPS decryption (with a trusted CA certificate) and a proxy node that can reach Google. Free Google Translate by default (no key required). Optional keys enable: Google Gemini (gemini-helium -> gemini-4-hydrogen -> gemini-3.5-flash-lite -> gemini-3.1-flash-lite) -> OpenRouter (openrouter/free) -> Cloudflare Workers AI -> Google Translate fallback.
 #!openUrl = https://github.com/libertydragonn/spotify-modules
 #!tag = Spotify, Lyrics, Translate
 #!system = iOS,iPadOS,macOS
@@ -11,7 +11,7 @@
 lang = select,"zh-TW","zh-CN","en","ja","ko","fr","de","es",tag=Target language,desc=Target language code (default zh-TW)
 mode = select,"bilingual","native",tag=Display mode,desc=bilingual (inline original + translation, recommended for iOS Traditional Chinese) or native (Spotify translation menu)
 showModel = select,"true","false",tag=Show translation model,desc=Append the model badge (e.g. 〔Gemini Helium〕) to the first translated line
-geminiKey = input,"",tag=Gemini API Key (optional),desc=Google AI Studio API key (gemini-helium -> gemini-3.5-flash-lite -> gemini-3.1-flash-lite). Leave blank to skip.
+geminiKey = input,"",tag=Gemini API Key (optional),desc=Google AI Studio API key (gemini-helium -> gemini-4-hydrogen -> gemini-3.5-flash-lite -> gemini-3.1-flash-lite). Leave blank to skip.
 openrouterKey = input,"",tag=OpenRouter API Key (optional),desc=OpenRouter API key using openrouter/free. Leave blank to skip.
 cfAccountId = input,"",tag=Cloudflare Account ID (optional),desc=Cloudflare Account ID (hex) for Workers AI fallback. Must be set with cfToken.
 cfToken = input,"",tag=Cloudflare API Token (optional),desc=Cloudflare Workers AI API token. Leave blank to skip.

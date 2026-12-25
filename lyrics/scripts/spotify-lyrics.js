@@ -10,7 +10,7 @@
  *   and translation_languages (field 19).
  * - Optional BYOK AI LLM translation chain (strict priority order, falls back seamlessly to free
  *   Google Translate whenever unconfigured, rate-limited, blocked, invalid, or timed out):
- *     1. Google Gemini (geminiKey): gemini-helium -> gemini-3.5-flash-lite -> gemini-3.1-flash-lite (minimal thinking)
+ *     1. Google Gemini (geminiKey): gemini-helium -> gemini-4-hydrogen -> gemini-3.5-flash-lite -> gemini-3.1-flash-lite (LOW thinking on gemini-4-*, MINIMAL on helium/3.*)
  *     2. OpenRouter free (openrouterKey): openrouter/free
  *     3. Cloudflare Workers AI free (cfAccountId + cfToken): @cf/meta/llama-3.3-70b-instruct-fp8-fast
  *     4. Free Google Translate fallback: android-at POST -> ios-it -> dict-chrome-ex -> gtx
@@ -75,7 +75,7 @@ const AI_AUTH_COOLDOWN_MS = 10 * 60 * 1000;
 const AI_ERR_COOLDOWN_MS = 2 * 60 * 1000;
 const AI_MAX_LINES = 120;
 const AI_MAX_CHARS = 6000;
-const DEFAULT_GEMINI_MODELS = ["gemini-helium", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
+const DEFAULT_GEMINI_MODELS = ["gemini-helium", "gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
 const DEFAULT_OPENROUTER_MODEL = "openrouter/free";
 const DEFAULT_CF_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const GEMINI_MODEL_RE = /^[A-Za-z0-9._-]+$/;
@@ -1805,7 +1805,9 @@ async function runAiChunk(provider, chunk, sourceLang, targetLang, aiConfig, aiD
         required: ["t"],
       },
     };
-    if (/^gemini-(?:helium|4|3)/i.test(provider.model)) {
+    if (/^gemini-4/i.test(provider.model)) {
+      generationConfig.thinkingConfig = { thinkingLevel: "LOW" };
+    } else if (/^gemini-(?:helium|3)/i.test(provider.model)) {
       generationConfig.thinkingConfig = { thinkingLevel: "MINIMAL" };
     }
     payload = {
@@ -2178,6 +2180,7 @@ function formatModelBadge(providerName, cachedBy, sourceNote) {
   const eff = cachedBy || providerName || "";
   let label = eff;
   if (eff === "gemini:gemini-helium") label = "Gemini Helium";
+  else if (eff === "gemini:gemini-4-hydrogen") label = "Gemini 4 Hydrogen";
   else if (eff === "gemini:gemini-3.5-flash-lite") label = "Gemini 3.5 Flash-Lite";
   else if (eff === "gemini:gemini-3.1-flash-lite") label = "Gemini 3.1 Flash-Lite";
   else if (eff.indexOf("gemini:") === 0) label = "Gemini " + eff.slice(7);

@@ -1568,7 +1568,7 @@ async function runTests() {
     assert.ok(aiCached.logs.some((l) => /via cache\(ai\) \(0 batch\(es\)/.test(l)), aiCached.logs.join("\n"));
   });
 
-  await test("AI fallback chain obeys strict order (helium -> 3.5-flash-lite -> openrouter -> cloudflare) and persists cooldowns", async () => {
+  await test("AI fallback chain obeys strict order (helium -> 4-hydrogen -> 3.5-flash-lite -> 3.1-flash-lite -> openrouter -> cloudflare) and persists cooldowns", async () => {
     const store = {};
     const geminiKey = "AIzaCHAINKEY999";
     const openrouterKey = "sk-or-v1-TESTORKEY888";
@@ -1582,11 +1582,19 @@ async function runTests() {
       body: song1,
       argument: arg,
       translateHandler: (req) => {
+        if (req.provider === "gemini:gemini-4-hydrogen") {
+          const bodyObj = JSON.parse(req.body);
+          assert.strictEqual(bodyObj.generationConfig.thinkingConfig.thinkingLevel, "LOW");
+          assert.strictEqual(bodyObj.generationConfig.thinkingBudget, undefined);
+          return { status: 429, body: JSON.stringify({ error: { message: "quota" } }) };
+        }
         if (
           req.provider === "gemini:gemini-helium" ||
           req.provider === "gemini:gemini-3.5-flash-lite" ||
           req.provider === "gemini:gemini-3.1-flash-lite"
         ) {
+          const bodyObj = JSON.parse(req.body);
+          assert.strictEqual(bodyObj.generationConfig.thinkingConfig.thinkingLevel, "MINIMAL");
           return { status: 429, body: JSON.stringify({ error: { message: "quota" } }) };
         }
         if (req.provider === "openrouter") {
@@ -1613,6 +1621,7 @@ async function runTests() {
       r1.requests.map((r) => r.provider),
       [
         "gemini:gemini-helium",
+        "gemini:gemini-4-hydrogen",
         "gemini:gemini-3.5-flash-lite",
         "gemini:gemini-3.1-flash-lite",
         "openrouter",
@@ -1625,6 +1634,7 @@ async function runTests() {
     );
     const savedState = JSON.parse(store.spotify_lyrics_ai_state_v1);
     assert.ok(savedState.cooldowns["gemini:gemini-helium"] > Date.now());
+    assert.ok(savedState.cooldowns["gemini:gemini-4-hydrogen"] > Date.now());
     assert.ok(savedState.cooldowns["gemini:gemini-3.5-flash-lite"] > Date.now());
     assert.ok(savedState.cooldowns["gemini:gemini-3.1-flash-lite"] > Date.now());
     assert.ok(savedState.cooldowns["openrouter:openrouter/free"] > Date.now());
@@ -1672,6 +1682,7 @@ async function runTests() {
       res.requests.map((r) => r.provider),
       [
         "gemini:gemini-helium",
+        "gemini:gemini-4-hydrogen",
         "gemini:gemini-3.5-flash-lite",
         "gemini:gemini-3.1-flash-lite",
         "openrouter",
@@ -1711,6 +1722,14 @@ async function runTests() {
             }),
           };
         }
+        if (req.provider === "gemini:gemini-4-hydrogen") {
+          return {
+            status: 200,
+            body: JSON.stringify({
+              candidates: [{ finishReason: "SAFETY", content: { parts: [] } }],
+            }),
+          };
+        }
         if (req.provider === "gemini:gemini-3.5-flash-lite") {
           return {
             status: 200,
@@ -1743,7 +1762,13 @@ async function runTests() {
     });
     assert.deepStrictEqual(
       r1.requests.map((r) => r.provider),
-      ["gemini:gemini-helium", "gemini:gemini-3.5-flash-lite", "gemini:gemini-3.1-flash-lite", "openrouter"],
+      [
+        "gemini:gemini-helium",
+        "gemini:gemini-4-hydrogen",
+        "gemini:gemini-3.5-flash-lite",
+        "gemini:gemini-3.1-flash-lite",
+        "openrouter",
+      ],
     );
     assert.deepStrictEqual(
       decodeColorLyrics(Buffer.from(r1.result.body)).lines.map((l) => l.words),
@@ -1751,6 +1776,7 @@ async function runTests() {
     );
     const saved = JSON.parse(store.spotify_lyrics_ai_state_v1);
     assert.strictEqual(saved.cooldowns["gemini:gemini-helium"], undefined);
+    assert.strictEqual(saved.cooldowns["gemini:gemini-4-hydrogen"], undefined);
     assert.strictEqual(saved.cooldowns["gemini:gemini-3.5-flash-lite"], undefined);
     assert.strictEqual(saved.cooldowns["gemini:gemini-3.1-flash-lite"], undefined);
   });
@@ -1794,6 +1820,10 @@ async function runTests() {
         if (req.provider === "gemini:gemini-3.5-flash-lite") {
           return new Error("upstream echoed " + secretKey);
         }
+        if (req.provider === "gemini:gemini-4-hydrogen") {
+          assert.strictEqual(JSON.parse(req.body).generationConfig.thinkingConfig.thinkingLevel, "LOW");
+          return new Error("hydrogen fail");
+        }
         if (req.provider === "openrouter") {
           assert.strictEqual(JSON.parse(req.body).model, "meta-llama/llama-4-scout:free");
           return new Error("bad key " + orSecret);
@@ -1810,6 +1840,7 @@ async function runTests() {
       [
         "gemini:gemini-3.5-flash-lite",
         "gemini:gemini-helium",
+        "gemini:gemini-4-hydrogen",
         "gemini:gemini-3.1-flash-lite",
         "openrouter",
         "cloudflare",
@@ -1879,7 +1910,9 @@ async function runTests() {
     });
     assert.deepStrictEqual(rQuoted.requests.map((r) => r.provider), ["gemini:gemini-helium"]);
     assert.ok(
-      rQuoted.logs.some((l) => l.includes("ai=[gemini:gemini-helium,gemini:gemini-3.5-flash-lite,gemini:gemini-3.1-flash-lite]")),
+      rQuoted.logs.some((l) =>
+        l.includes("ai=[gemini:gemini-helium,gemini:gemini-4-hydrogen,gemini:gemini-3.5-flash-lite,gemini:gemini-3.1-flash-lite]"),
+      ),
       rQuoted.logs.join("\n"),
     );
     assert.ok(rQuoted.logs.every((l) => !l.includes(geminiKey)), rQuoted.logs.join("\n"));
@@ -1953,6 +1986,12 @@ async function runTests() {
             }),
           };
         }
+        if (req.provider === "gemini:gemini-4-hydrogen") {
+          return {
+            status: 503,
+            body: JSON.stringify({ error: { message: "service overloaded" } }),
+          };
+        }
         if (req.provider === "gemini:gemini-3.5-flash-lite") {
           return {
             status: 403,
@@ -1979,6 +2018,7 @@ async function runTests() {
       res.requests.map((r) => r.provider),
       [
         "gemini:gemini-helium",
+        "gemini:gemini-4-hydrogen",
         "gemini:gemini-3.5-flash-lite",
         "gemini:gemini-3.1-flash-lite",
         "cloudflare",
@@ -1993,10 +2033,12 @@ async function runTests() {
     assert.ok(fbLog.includes("HTTP 400: User location is not supported"), fbLog);
     assert.ok(fbLog.includes("[redacted]"), fbLog);
     assert.ok(!fbLog.includes(geminiKey), fbLog);
+    assert.ok(fbLog.includes("HTTP 503: service overloaded"), fbLog);
     assert.ok(fbLog.includes("HTTP 403: API key invalid"), fbLog);
     assert.ok(fbLog.includes("HTTP 429: daily neurons limit reached"), fbLog);
     const saved = JSON.parse(store.spotify_lyrics_ai_state_v1);
     assert.ok(saved.cooldowns["gemini:gemini-helium"] > Date.now());
+    assert.ok(saved.cooldowns["gemini:gemini-4-hydrogen"] > Date.now());
     assert.ok(saved.cooldowns["gemini:gemini-3.5-flash-lite"] > Date.now());
     assert.ok(saved.cooldowns["gemini:gemini-3.1-flash-lite"] > Date.now());
     assert.ok(saved.cooldowns["cloudflare:@cf/meta/llama-3.3-70b-instruct-fp8-fast"] > Date.now());
@@ -2086,7 +2128,55 @@ async function runTests() {
     assert.strictEqual(outJson.lyrics.previewLines[0].words, "First line\n第一句");
   });
 
-  await test("daily-quota 429 triggers 60m cooldown and yields through helium -> 3.5-flash-lite -> 3.1-flash-lite", async () => {
+  await test("gemini-4-hydrogen uses LOW thinkingLevel (never MINIMAL) and renders 〔Gemini 4 Hydrogen〕 badge", async () => {
+    const store = {};
+    const arg = { showModel: "true", geminiKey: "AIzaHYDROGEN1" };
+    const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "Hydrogen test")] });
+    const r1 = await runScript({
+      store,
+      body: song,
+      argument: arg,
+      translateHandler: (req) => {
+        if (req.provider === "gemini:gemini-helium") {
+          const bodyObj = JSON.parse(req.body);
+          assert.strictEqual(bodyObj.generationConfig.thinkingConfig.thinkingLevel, "MINIMAL");
+          return {
+            status: 429,
+            body: JSON.stringify({
+              error: { message: "Quota exceeded for GenerateRequestsPerDayPerProjectPerModel-FreeTier" },
+            }),
+          };
+        }
+        assert.strictEqual(req.provider, "gemini:gemini-4-hydrogen");
+        const bodyObj = JSON.parse(req.body);
+        assert.strictEqual(bodyObj.generationConfig.thinkingConfig.thinkingLevel, "LOW");
+        assert.strictEqual(bodyObj.generationConfig.thinkingBudget, undefined);
+        return {
+          status: 200,
+          body: JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify({ t: ["氫氣測試"] }) }] } }],
+          }),
+        };
+      },
+    });
+    assert.deepStrictEqual(
+      r1.requests.map((r) => r.provider),
+      ["gemini:gemini-helium", "gemini:gemini-4-hydrogen"],
+    );
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(r1.result.body)).lines[0].words,
+      "Hydrogen test\n氫氣測試  〔Gemini 4 Hydrogen〕",
+    );
+
+    const rCached = await runScript({ store, body: song, argument: arg });
+    assert.strictEqual(rCached.requests.length, 0);
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(rCached.result.body)).lines[0].words,
+      "Hydrogen test\n氫氣測試  〔Gemini 4 Hydrogen·快取〕",
+    );
+  });
+
+  await test("daily-quota 429 triggers 60m cooldown and yields through helium -> 4-hydrogen -> 3.5-flash-lite -> 3.1-flash-lite", async () => {
     const store = {};
     const arg = { showModel: "true", geminiKey: "AIzaDAILY1" };
     const song1 = makeColorLyrics({ language: "en", lines: [makeLine(0, "One more song")] });
@@ -2096,6 +2186,15 @@ async function runTests() {
       argument: arg,
       translateHandler: (req) => {
         if (req.provider === "gemini:gemini-helium") {
+          return {
+            status: 429,
+            body: JSON.stringify({
+              error: { message: "Quota exceeded for GenerateRequestsPerDayPerProjectPerModel-FreeTier" },
+            }),
+          };
+        }
+        if (req.provider === "gemini:gemini-4-hydrogen") {
+          assert.strictEqual(JSON.parse(req.body).generationConfig.thinkingConfig.thinkingLevel, "LOW");
           return {
             status: 429,
             body: JSON.stringify({
@@ -2120,7 +2219,12 @@ async function runTests() {
     });
     assert.deepStrictEqual(
       r1.requests.map((r) => r.provider),
-      ["gemini:gemini-helium", "gemini:gemini-3.5-flash-lite", "gemini:gemini-3.1-flash-lite"],
+      [
+        "gemini:gemini-helium",
+        "gemini:gemini-4-hydrogen",
+        "gemini:gemini-3.5-flash-lite",
+        "gemini:gemini-3.1-flash-lite",
+      ],
     );
     assert.strictEqual(
       decodeColorLyrics(Buffer.from(r1.result.body)).lines[0].words,
@@ -2129,6 +2233,7 @@ async function runTests() {
     const saved = JSON.parse(store.spotify_lyrics_ai_state_v1);
     const minExpected = Date.now() + 30 * 60 * 1000;
     assert.ok(saved.cooldowns["gemini:gemini-helium"] > minExpected);
+    assert.ok(saved.cooldowns["gemini:gemini-4-hydrogen"] > minExpected);
     assert.ok(saved.cooldowns["gemini:gemini-3.5-flash-lite"] > minExpected);
     assert.strictEqual(saved.cooldowns["gemini:gemini-3.1-flash-lite"], undefined);
 
