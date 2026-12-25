@@ -24,7 +24,7 @@
  *   70% alignment coverage check, preferred-provider memory & 5-min failure cooldown, cold-start
  *   staggered hedging (450ms), local content-hashed translation cache (namespaced separately for
  *   AI vs MT, no track IDs/tokens/keys stored), and hard time budgets (3.2s pure Google Translate,
- *   23s with 2.5s Google reserve and 6s per-downstream-tier reserve when AI keys are configured).
+ *   14.5s (strictly below Spotify iOS's 20s client cutoff) with 2s Google reserve and 2.5s per-downstream-tier reserve when AI keys are configured).
  * - Rewrites both LyricsLine (field 2) and preview_lines (field 17) in bilingual mode.
  * - Returns body-only via $done({ body }) / $done({ bodyBytes }) without mutating HTTP/2
  *   response headers (matching working Shadowrocket/Surge/Loon/Stash protobuf scripts).
@@ -62,11 +62,12 @@ const DEFAULT_CACHE = true;
 const LANG_RE = /^[a-z]{2,3}(?:-[A-Za-z]{2,4}){0,2}$/;
 const MAX_TOTAL_MS = 3200;
 const MAX_REQ_MS = 1800;
-const AI_TOTAL_MS = 23000;
-const AI_GOOGLE_RESERVE_MS = 2500;
-const AI_REQ_MS = 7000;
-const AI_TIER_RESERVE_MS = 6000;
-const AI_MIN_TIER_ATTEMPT_MS = 2500;
+const AI_TOTAL_MS = 14500;
+const AI_GOOGLE_RESERVE_MS = 2000;
+const AI_HEAVY_GEMINI_REQ_MS = 4000;
+const AI_REQ_MS = 5000;
+const AI_TIER_RESERVE_MS = 2500;
+const AI_MIN_TIER_ATTEMPT_MS = 1200;
 const HEDGE_DELAY_MS = 450;
 const MIN_REMAINING_MS = 250;
 const MAX_PARALLEL_BATCHES = 4;
@@ -76,7 +77,7 @@ const AI_STATE_STORE_KEY = "spotify_lyrics_ai_state_v1";
 const AI_COOLDOWN_MS = 5 * 60 * 1000;
 const AI_DAILY_COOLDOWN_MS = 60 * 60 * 1000;
 const AI_AUTH_COOLDOWN_MS = 10 * 60 * 1000;
-const AI_ERR_COOLDOWN_MS = 2 * 60 * 1000;
+const AI_ERR_COOLDOWN_MS = 5 * 60 * 1000;
 const AI_MAX_LINES = 120;
 const AI_MAX_CHARS = 6000;
 const DEFAULT_GEMINI_MODELS = ["gemini-helium", "gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
@@ -1798,10 +1799,18 @@ function buildAiChunks(uniqueLines) {
   return chunks;
 }
 
+function isHeavyGeminiModel(provider) {
+  return Boolean(provider && provider.type === "gemini" && !/flash-lite/i.test(provider.model || ""));
+}
+
+function getAiRequestTimeoutMs(provider) {
+  return isHeavyGeminiModel(provider) ? AI_HEAVY_GEMINI_REQ_MS : AI_REQ_MS;
+}
+
 async function runAiChunk(provider, chunk, sourceLang, targetLang, aiConfig, aiDeadline) {
   const remaining = aiDeadline - Date.now();
   if (remaining < MIN_REMAINING_MS) throw makeControlError("AI budget exceeded", true);
-  const reqTimeoutMs = Math.min(AI_REQ_MS, remaining);
+  const reqTimeoutMs = Math.min(getAiRequestTimeoutMs(provider), remaining);
   const prompts = buildLyricsAiPrompts(chunk, sourceLang, targetLang);
   let url = "";
   let headers = {};
@@ -1964,6 +1973,7 @@ async function translateLinesWithAi(
   const chunks = buildAiChunks(uniqueLines);
   const failures = [];
   const skippedGroups = Object.create(null);
+  let heavyGeminiTimedOut = false;
   const initialAiBudget = Math.max(0, aiDeadline - now);
   const tierReserveUnit = Math.min(AI_TIER_RESERVE_MS, Math.floor(initialAiBudget / 3));
   const minTierAttemptMs = Math.max(MIN_REMAINING_MS, Math.min(AI_MIN_TIER_ATTEMPT_MS, tierReserveUnit));
@@ -1971,6 +1981,10 @@ async function translateLinesWithAi(
   for (let i = 0; i < aiProviders.length; i++) {
     const provider = aiProviders[i];
     if (skippedGroups[provider.type]) continue;
+    if (heavyGeminiTimedOut && isHeavyGeminiModel(provider)) {
+      failures.push(provider.name + ": skipped after heavy timeout");
+      continue;
+    }
     const nowCheck = Date.now();
     const exp = aiState.cooldowns[provider.name];
     if (typeof exp === "number" && exp > nowCheck) {
@@ -2010,10 +2024,17 @@ async function translateLinesWithAi(
       if (useCache && complete && changed) {
         writeLyricsCache(aiCacheKey, uniqueLines, providerMap, Date.now(), provider.name);
       }
+      if (failures.length > 0) {
+        console.log("spotify-lyrics: AI recovered via " + provider.name + " after [" + failures.join("; ") + "]");
+      }
       return { transMap: providerMap, providerName: provider.name, cachedBy: "", batchCount: chunks.length };
     } catch (e) {
       const msg = sanitizeLogText(e && e.message ? e.message : String(e), aiConfig);
       failures.push(provider.name + ": " + msg);
+      const isTimeout = (!e || e.status === undefined) && /timeout/i.test(msg);
+      if (isHeavyGeminiModel(provider) && isTimeout) {
+        heavyGeminiTimedOut = true;
+      }
       if (!e || !e.noCooldown) {
         const status = e && e.status;
         if (isProviderGroupFatalError(provider, status, msg)) {
@@ -2036,6 +2057,7 @@ async function translateLinesWithAi(
                   : AI_ERR_COOLDOWN_MS;
           aiState.cooldowns[provider.name] = Date.now() + cd;
         }
+        saveAiState(aiState);
       }
     }
   }

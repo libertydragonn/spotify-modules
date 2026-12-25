@@ -13,7 +13,7 @@ http:
       type: response
       require-body: true
       binary-mode: true
-      timeout: 25
+      timeout: 18
       argument: lang=zh-TW&mode=bilingual&showModel=true&cache=true&geminiKey=&openrouterKey=&cfAccountId=&cfToken=
 
 script-providers:

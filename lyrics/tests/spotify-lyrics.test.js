@@ -2129,15 +2129,18 @@ async function runTests() {
     );
   });
 
-  await test("Tier-reserved AI budget prevents stalling Gemini from starving OpenRouter and Cloudflare", async () => {
-    const store = {};
-    let fakeNow = 1_700_000_000_000;
+  await test("Tier-reserved AI budget prevents stalling Gemini from starving flash-lite, OpenRouter, and Cloudflare", async () => {
     const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "Budget cascade")] });
-    const res = await runScript({
+
+    // Case A: heavy Gemini timeout immediately skips remaining heavy models, persists cooldown mid-flight,
+    // and recovers via fast gemini-3.5-flash-lite
+    const storeA = {};
+    let nowA = 1_700_000_000_000;
+    const resA = await runScript({
       loon: true,
-      store,
+      store: storeA,
       body: song,
-      nowFn: () => fakeNow,
+      nowFn: () => nowA,
       argument: {
         showModel: "true",
         geminiKey: "AIzaSLOW",
@@ -2147,17 +2150,68 @@ async function runTests() {
       },
       translateHandler: (req) => {
         if (req.provider === "gemini:gemini-helium") {
-          assert.strictEqual(req.timeout, 7000);
-          fakeNow += 7000;
+          assert.strictEqual(req.timeout, 4000);
+          nowA += 4000;
+          return new Error("request timeout");
+        }
+        assert.strictEqual(req.provider, "gemini:gemini-3.5-flash-lite");
+        assert.strictEqual(req.timeout, 3500);
+        // Verify cooldown was already persisted BEFORE returning from the loop
+        const midState = JSON.parse(storeA.spotify_lyrics_ai_state_v1);
+        assert.ok(midState.cooldowns["gemini:gemini-helium"] > nowA);
+        return {
+          status: 200,
+          body: JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify({ t: ["極速切回Lite"] }) }] } }],
+          }),
+        };
+      },
+    });
+    assert.deepStrictEqual(
+      resA.requests.map((r) => r.provider),
+      ["gemini:gemini-helium", "gemini:gemini-3.5-flash-lite"],
+    );
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(resA.result.body)).lines[0].words,
+      "Budget cascade\n極速切回Lite  〔Gemini 3.5 Flash-Lite〕",
+    );
+    assert.ok(resA.logs.some((l) => l.includes("AI recovered via gemini:gemini-3.5-flash-lite")), resA.logs.join("\n"));
+    const savedA = JSON.parse(storeA.spotify_lyrics_ai_state_v1);
+    assert.strictEqual(savedA.cooldowns["gemini:gemini-4-hydrogen"], undefined);
+
+    // Case B: both helium and 3.5-flash-lite time out -> still reserves 2500ms each for OpenRouter -> Cloudflare
+    const storeB = {};
+    let nowB = 1_700_000_000_000;
+    const resB = await runScript({
+      loon: true,
+      store: storeB,
+      body: song,
+      nowFn: () => nowB,
+      argument: {
+        showModel: "true",
+        geminiKey: "AIzaSLOW",
+        openrouterKey: "sk-or-SLOW",
+        cfAccountId: "0123456789abcdef0123456789abcdef",
+        cfToken: "cf_FAST",
+      },
+      translateHandler: (req) => {
+        if (req.provider === "gemini:gemini-helium") {
+          assert.strictEqual(req.timeout, 4000);
+          nowB += 4000;
+          return new Error("request timeout");
+        }
+        if (req.provider === "gemini:gemini-3.5-flash-lite") {
+          assert.strictEqual(req.timeout, 3500);
+          nowB += 3500;
           return new Error("request timeout");
         }
         if (req.provider === "openrouter") {
-          assert.strictEqual(req.timeout, 7000);
-          fakeNow += 7000;
+          assert.strictEqual(req.timeout, 2500);
+          nowB += 2500;
           return new Error("request timeout");
         }
         assert.strictEqual(req.provider, "cloudflare");
-        assert.strictEqual(req.timeout, 6500);
+        assert.strictEqual(req.timeout, 2500);
         return {
           status: 200,
           body: JSON.stringify({ choices: [{ message: { content: '{"t":["保底預算成功"]}' } }] }),
@@ -2165,20 +2219,20 @@ async function runTests() {
       },
     });
     assert.deepStrictEqual(
-      res.requests.map((r) => r.provider),
-      ["gemini:gemini-helium", "openrouter", "cloudflare"],
+      resB.requests.map((r) => r.provider),
+      ["gemini:gemini-helium", "gemini:gemini-3.5-flash-lite", "openrouter", "cloudflare"],
     );
     assert.strictEqual(
-      decodeColorLyrics(Buffer.from(res.result.body)).lines[0].words,
+      decodeColorLyrics(Buffer.from(resB.result.body)).lines[0].words,
       "Budget cascade\n保底預算成功  〔Cloudflare Llama 3.3〕",
     );
-    const saved = JSON.parse(store.spotify_lyrics_ai_state_v1);
-    assert.ok(saved.cooldowns["gemini:gemini-helium"] > fakeNow);
-    assert.ok(saved.cooldowns["openrouter:openrouter/free"] > fakeNow);
-    assert.strictEqual(saved.cooldowns["gemini:gemini-4-hydrogen"], undefined);
-    assert.strictEqual(saved.cooldowns["gemini:gemini-3.5-flash-lite"], undefined);
-    assert.strictEqual(saved.cooldowns["gemini:gemini-3.1-flash-lite"], undefined);
-    assert.strictEqual(saved.cooldowns["cloudflare:@cf/meta/llama-3.3-70b-instruct-fp8-fast"], undefined);
+    const savedB = JSON.parse(storeB.spotify_lyrics_ai_state_v1);
+    assert.ok(savedB.cooldowns["gemini:gemini-helium"] > nowB);
+    assert.ok(savedB.cooldowns["gemini:gemini-3.5-flash-lite"] > nowB);
+    assert.ok(savedB.cooldowns["openrouter:openrouter/free"] > nowB);
+    assert.strictEqual(savedB.cooldowns["gemini:gemini-4-hydrogen"], undefined);
+    assert.strictEqual(savedB.cooldowns["gemini:gemini-3.1-flash-lite"], undefined);
+    assert.strictEqual(savedB.cooldowns["cloudflare:@cf/meta/llama-3.3-70b-instruct-fp8-fast"], undefined);
   });
 
   await test("cache=false disables AI and Google Translate caching and automatically clears existing spotify_lyrics_cache_v1", async () => {
