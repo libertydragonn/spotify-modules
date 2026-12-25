@@ -1,7 +1,7 @@
 /**
  * Author: devchristian1337
  * Purpose: auto-generated Spotify bootstrap/customize patch; original sources are kept in full/src/proto.js
- * and the configuration snapshots in full/src/config. Build: node full/tools/build-spotify.mjs (unminified JS for auditability). Source SHA-256: a99b84869a4bb651964f548f455c450b63463a832d74d3352517f1af4329fb22
+ * and the configuration snapshots in full/src/config. Build: node full/tools/build-spotify.mjs (unminified JS for auditability). Source SHA-256: 41a39e22ab72f0516435301398ca5291cbab93de44b3835ad526f3b4b3a42dda
  */
 /**
  * Author: devchristian1337
@@ -40,6 +40,7 @@ var SNAPSHOT_SWITCH_VERSION = [9, 1, 76];
 var LIVE_ASSIGNMENT_KEYS = {
   "ios-campfire-properties-impl.campfire_feature_enabled": "server",
   "ios-feature-sidedrawer-platform.is_list_page_enabled": "server",
+  "ios-feature-lyrics.lyrics_offline_enabled": "server",
   "ios-system-campaigns.wrapped_routing_destination": "fallback",
   "ios-betamax-sdkintegration.kub_on_wrapped_enabled": "fallback",
 };

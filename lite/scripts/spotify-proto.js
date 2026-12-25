@@ -237,7 +237,6 @@ function patchAttributes(payload) {
   set("social-session", attrBool(true));
   set("pick-and-shuffle", attrBool(false));
   set("offline-backup", attrString("UNRESTRICTED"));
-  set("lyrics-offline", attrBool(true));
   set("financial-product", attrString("pr:premium,tc:0"));
   set("streaming-rules", attrString(""));
   set("mixing-tools", attrString("EDIT"));

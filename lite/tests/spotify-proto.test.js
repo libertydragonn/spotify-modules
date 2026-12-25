@@ -128,7 +128,6 @@ const EXPECTED_STATIC = {
   "social-session": { boolValue: true },
   "pick-and-shuffle": { boolValue: false },
   "offline-backup": { stringValue: "UNRESTRICTED" },
-  "lyrics-offline": { boolValue: true },
   "financial-product": { stringValue: "pr:premium,tc:0" },
   "streaming-rules": { stringValue: "" },
   "mixing-tools": { stringValue: "EDIT" },
@@ -146,6 +145,7 @@ function assertPatchedAttrs(attrs) {
   assert.match(attrs["subscription-enddate"].stringValue, isoRe);
   assert.match(attrs["product-expiry"].stringValue, isoRe);
   assert.strictEqual(attrs["subscription-enddate"].stringValue, attrs["product-expiry"].stringValue);
+  assert.deepStrictEqual(attrs["lyrics-offline"], { boolValue: false }, "server lyrics-offline must be preserved");
   // Existing unrelated attributes are preserved untouched.
   assert.deepStrictEqual(attrs["custom-server-flag"], { longValue: 42 });
 }
@@ -180,6 +180,7 @@ function makeAttrs() {
   return msg(
     attrEntry("type", str(4, "free")),
     attrEntry("ads", vi(2, 1)),
+    attrEntry("lyrics-offline", vi(2, 0)),
     attrEntry("custom-server-flag", vi(3, 42))
   );
 }
@@ -202,7 +203,7 @@ function test(name, fn) {
   console.log("ok - " + name);
 }
 
-test("bootstrap response patches all 37 attributes and preserves sibling/unknown fields", () => {
+test("bootstrap response patches all 36 attributes and preserves sibling/unknown fields", () => {
   const input = makeBootstrap();
   const { result } = runProto({
     url: "https://spclient.wg.spotify.com/bootstrap/v1/bootstrap",
@@ -223,7 +224,7 @@ test("bootstrap response patches all 37 attributes and preserves sibling/unknown
   assertPatchedAttrs(attrs);
 });
 
-test("customize response patches all 37 attributes for Surge/Loon and QuanX bodyBytes", () => {
+test("customize response patches all 36 attributes for Surge/Loon and QuanX bodyBytes", () => {
   const input = makeCustomize();
   for (const quanX of [false, true]) {
     const { result } = runProto({

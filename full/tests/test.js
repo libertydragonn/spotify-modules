@@ -321,6 +321,17 @@ test("live Spotify 9.2.x lyrics and translation flags are preserved on free acco
   assert.strictEqual(k["ios-feature-lyrics.enable_lyrics_translation"].bool, true, "live lyrics flag kept");
   assert.strictEqual(k["ios-lyrics-translation.provider"].enum, "musixmatch", "live translation scope kept");
   assert.strictEqual(k["ios-feature-lyrics.enable_lyrics_share"].bool, true, "explicit RULES still apply");
+  assert.strictEqual(k["ios-feature-lyrics.lyrics_offline_enabled"], undefined, "lyrics_offline_enabled must not be spoofed from snapshot when omitted");
+
+  const withOfflineConf = msg(
+    liveConf,
+    assigned("ios-feature-lyrics", "lyrics_offline_enabled", false),
+  );
+  const withOfflineBoot = ld(2, ld(1, ld(1, ld(1, msg(ld(1, ld(1, withOfflineConf)), ld(3, attributes))))));
+  const offOut = decodeOutput(run(withOfflineBoot, { ua: "Spotify/9.2.10 iOS/27.3.1" }).result);
+  const offCust = one(fields(one(fields(one(fields(offOut), 2).payload), 1).payload), 1).payload;
+  const offK = byKey(readUcs(one(fields(offCust), 1).payload).values);
+  assert.strictEqual(offK["ios-feature-lyrics.lyrics_offline_enabled"].bool, false, "server lyrics_offline_enabled value must be kept");
 });
 
 test("non-200, empty and unexpected responses pass through", () => {

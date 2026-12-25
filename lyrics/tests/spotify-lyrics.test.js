@@ -109,26 +109,35 @@ function decodeColorLyrics(buf) {
   const top = parseFields(buf);
   const lyricsFields = parseFields(top.find((f) => f.no === 1).payload);
   const lines = [];
+  const previewLines = [];
   const alternatives = [];
   const officialLanguages = [];
   let syncType = 0;
   let language = "";
   let showTranslation = null;
   let showTranslationCount = 0;
+  const decodeLine = (payload) => {
+    const lf = parseFields(payload);
+    const t = lf.find((x) => x.no === 1);
+    const w = lf.find((x) => x.no === 2);
+    const syls = lf.filter((x) => x.no === 3);
+    const lineObj = {
+      startTimeMs: t ? readVarint(t.raw, readVarint(t.raw, 0).pos).value : 0,
+      words: w ? Buffer.from(w.payload).toString("utf8") : "",
+    };
+    if (syls.length > 0) lineObj.syllableCount = syls.length;
+    return lineObj;
+  };
   for (const f of lyricsFields) {
     if (f.no === 1 && f.wire === 0) {
       syncType = readVarint(f.raw, readVarint(f.raw, 0).pos).value;
     } else if (f.no === 2) {
-      const lf = parseFields(f.payload);
-      const t = lf.find((x) => x.no === 1);
-      const w = lf.find((x) => x.no === 2);
-      const syls = lf.filter((x) => x.no === 3);
-      const lineObj = {
-        startTimeMs: t ? readVarint(t.raw, readVarint(t.raw, 0).pos).value : 0,
-        words: w ? Buffer.from(w.payload).toString("utf8") : "",
-      };
-      if (syls.length > 0) lineObj.syllableCount = syls.length;
-      lines.push(lineObj);
+      lines.push(decodeLine(f.payload));
+    } else if (f.no === 17 && f.wire === 2) {
+      try {
+        const pf = parseFields(f.payload);
+        if (pf.some((x) => x.no === 2 && x.wire === 2)) previewLines.push(decodeLine(f.payload));
+      } catch (e) {}
     } else if (f.no === 8 && f.wire === 0) {
       showTranslation = readVarint(f.raw, readVarint(f.raw, 0).pos).value;
       showTranslationCount++;
@@ -148,7 +157,7 @@ function decodeColorLyrics(buf) {
       officialLanguages.push(Buffer.from(f.payload).toString("utf8"));
     }
   }
-  return { top, lyricsFields, syncType, language, showTranslation, showTranslationCount, lines, alternatives, officialLanguages };
+  return { top, lyricsFields, syncType, language, showTranslation, showTranslationCount, lines, previewLines, alternatives, officialLanguages };
 }
 
 function extractQueries(req) {
@@ -191,6 +200,7 @@ function runScript({
   argument,
   quanX = false,
   loon = false,
+  store = {},
   translateHandler,
   requestHeaders = { Authorization: "Bearer secret-spotify-token", Cookie: "sp_dc=secret" },
   url = "https://gew4-spclient.spotify.com/color-lyrics/v2/track/TRACK123SECRET",
@@ -204,7 +214,7 @@ function runScript({
       if (settled) return;
       settled = true;
       if (harnessTimer) clearTimeout(harnessTimer);
-      resolve({ result, requests, logs });
+      resolve({ result, requests, logs, store });
     };
     const sandbox = {
       $request: { url, method: "GET", headers: requestHeaders },
@@ -243,6 +253,23 @@ function runScript({
       encodeURIComponent,
       decodeURIComponent,
     };
+    if (quanX) {
+      sandbox.$prefs = {
+        valueForKey: (k) => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null),
+        setValueForKey: (v, k) => {
+          store[k] = String(v);
+          return true;
+        },
+      };
+    } else {
+      sandbox.$persistentStore = {
+        read: (k) => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null),
+        write: (v, k) => {
+          store[k] = String(v);
+          return true;
+        },
+      };
+    }
     if (loon) sandbox.$loon = {};
 
     const handle = (method, req) => {
@@ -306,7 +333,7 @@ async function runTests() {
     console.log("ok - " + name);
   }
 
-  await test("default bilingual protobuf mode appends translations, downgrades syncType, strips syllables, returns body-only, leaks no tokens", async () => {
+  await test("default bilingual protobuf mode appends translations (lines + previewLines), downgrades syncType, strips syllables, returns body-only, leaks no tokens", async () => {
     const input = makeColorLyrics({
       syncType: 2,
       language: "en",
@@ -322,7 +349,12 @@ async function runTests() {
         makeAlternative("ja", ["こんにちは世界", "♪", "", "こんにちは世界", "おやすみ"]),
       ],
       officialLanguages: ["fr"],
-      extraLyrics: [str(17, "preview-line"), str(99, "unknown-lyrics-field")],
+      extraLyrics: [
+        ld(17, makeLine(100, "Hello world", [makeSyllable(100, 5)])),
+        ld(17, makeLine(200, "♪", [makeSyllable(200, 1)])),
+        ld(17, makeLine(500, "Good night")),
+        str(99, "unknown-lyrics-field"),
+      ],
       extraTop: [str(98, "unknown-top-field")],
     });
 
@@ -367,19 +399,23 @@ async function runTests() {
       { startTimeMs: 400, words: "Hello world\n你好世界" },
       { startTimeMs: 500, words: "Good night\n晚安" },
     ]);
+    assert.deepStrictEqual(decoded.previewLines, [
+      { startTimeMs: 100, words: "Hello world\n你好世界" },
+      { startTimeMs: 200, words: "♪" },
+      { startTimeMs: 500, words: "Good night\n晚安" },
+    ]);
     assert.strictEqual(decoded.alternatives.length, 1);
     assert.strictEqual(decoded.alternatives[0].language, "ja");
     assert.deepStrictEqual(decoded.officialLanguages, ["fr"]);
-    assert.strictEqual(Buffer.from(decoded.lyricsFields.find((f) => f.no === 17).payload).toString("utf8"), "preview-line");
     assert.strictEqual(Buffer.from(decoded.top.find((f) => f.no === 98).payload).toString("utf8"), "unknown-top-field");
     assert.strictEqual(Buffer.from(decoded.lyricsFields.find((f) => f.no === 99).payload).toString("utf8"), "unknown-lyrics-field");
     assert.ok(logs.some((l) => /format=proto mode=bilingual lang=en lines=5 alts=\[ja\] official=\[fr\]/.test(l)));
     assert.ok(logs.some((l) => /target=zh-TW \(zh-Hant\/zh-TW\)/.test(l)));
-    assert.ok(logs.some((l) => /translated proto lyrics \(bilingual\) via dict-chrome-ex \(1 batch/.test(l)));
+    assert.ok(logs.some((l) => /translated proto lyrics \(bilingual\) via dict-chrome-ex \(1 batch\(es\), en -> zh-Hant, \d+ms\)/.test(l)));
     assert.ok(logs.every((l) => !l.includes("TRACK123SECRET") && !l.includes("secret-spotify-token")));
   });
 
-  await test("default bilingual JSON mode downgrades SYLLABLE_SYNCED, clears syllables, returns body-only", async () => {
+  await test("default bilingual JSON mode downgrades SYLLABLE_SYNCED, rewrites previewLines, clears syllables, returns body-only", async () => {
     const payload = {
       lyrics: {
         syncType: "SYLLABLE_SYNCED",
@@ -388,6 +424,10 @@ async function runTests() {
           { words: "おはよう", syllables: [{ startTimeMs: 0, numChars: 4 }] },
           { words: "♪", syllables: [{ startTimeMs: 100, numChars: 1 }] },
           { words: "おやすみ", syllables: [{ startTimeMs: 200, numChars: 4 }] },
+        ],
+        previewLines: [
+          { words: "おはよう", syllables: [{ startTimeMs: 0, numChars: 4 }] },
+          { words: "♪", syllables: [{ startTimeMs: 100, numChars: 1 }] },
         ],
         alternatives: [{ language: "ko", lines: ["k1", "♪", "k2"] }],
       },
@@ -406,10 +446,15 @@ async function runTests() {
       { words: "♪", syllables: [] },
       { words: "おやすみ\n[T]おやすみ", syllables: [] },
     ]);
+    assert.deepStrictEqual(parsedStr.lyrics.previewLines, [
+      { words: "おはよう\n[T]おはよう", syllables: [] },
+      { words: "♪", syllables: [] },
+    ]);
     assert.strictEqual(parsedStr.lyrics.alternatives.length, 1);
     assert.strictEqual(parsedStr.lyrics.alternatives[0].language, "ko");
     assert.deepStrictEqual(parsedStr.colors, { background: 1 });
     assert.ok(strRes.logs.some((l) => /format=json mode=bilingual/.test(l)));
+    assert.ok(strRes.logs.some((l) => /translated json lyrics \(bilingual\) via dict-chrome-ex \(1 batch\(es\), ja -> zh-Hant, \d+ms\)/.test(l)));
 
     const binRes = await runScript({
       headers: { "Content-Type": "application/json" },
@@ -422,6 +467,8 @@ async function runTests() {
     assert.strictEqual(parsedBin.lyrics.syncType, "LINE_SYNCED");
     assert.strictEqual(parsedBin.lyrics.lines[0].words, "おはよう\n[T]おはよう");
     assert.deepStrictEqual(parsedBin.lyrics.lines[0].syllables, []);
+    assert.strictEqual(parsedBin.lyrics.previewLines[0].words, "おはよう\n[T]おはよう");
+    assert.deepStrictEqual(parsedBin.lyrics.previewLines[0].syllables, []);
   });
 
   await test("protobuf native mode sets field 8=1, field 9, field 19, returns body-only, preserves unknown fields", async () => {
@@ -482,12 +529,12 @@ async function runTests() {
     assert.strictEqual(Buffer.from(decoded.top.find((f) => f.no === 98).payload).toString("utf8"), "unknown-top-field");
     assert.strictEqual(Buffer.from(decoded.lyricsFields.find((f) => f.no === 99).payload).toString("utf8"), "unknown-lyrics-field");
     assert.ok(logs.some((l) => /format=proto mode=native lang=en lines=5 alts=\[ja\] official=\[\]/.test(l)));
-    assert.ok(logs.some((l) => /translated proto lyrics \(native\) via dict-chrome-ex \(1 batch/.test(l)));
+    assert.ok(logs.some((l) => /translated proto lyrics \(native\) via dict-chrome-ex \(1 batch\(es\), en -> zh-Hant, \d+ms\)/.test(l)));
   });
 
-  await test("falls back across all 4 Google providers (429 -> HTML CAPTCHA -> ios-it -> gtx) and sticks to working one", async () => {
-    // Force 2 batches (>50 lines) to verify sticky provider behavior
-    const lines = Array.from({ length: 55 }, (_, i) => makeLine(i * 100, "Line " + i));
+  await test("falls back across all 4 Google providers (429 -> HTML CAPTCHA -> ios-it -> gtx) with single-shot android-at POST", async () => {
+    // 35 lines -> 2 parallel GET batches on dict-chrome-ex (max 30) and ios-it (max 30), 1 POST on android-at (max 120)
+    const lines = Array.from({ length: 35 }, (_, i) => makeLine(i * 100, "Line " + i));
     const input = makeColorLyrics({ language: "en", lines });
 
     // dict-chrome-ex: 429, android-at: HTML CAPTCHA (also confirm no Referer/Origin!), ios-it: 200
@@ -506,25 +553,30 @@ async function runTests() {
     });
     assert.deepStrictEqual(
       r1.requests.map((r) => r.provider),
-      ["dict-chrome-ex", "android-at", "ios-it", "ios-it"]
+      ["dict-chrome-ex", "dict-chrome-ex", "android-at", "ios-it", "ios-it"]
     );
     assert.strictEqual(r1.result.headers, undefined);
     assert.strictEqual(r1.result.status, undefined);
     const dec1 = decodeColorLyrics(Buffer.from(r1.result.body));
-    assert.strictEqual(dec1.lines.length, 55);
+    assert.strictEqual(dec1.lines.length, 35);
     assert.strictEqual(dec1.lines[0].words, "Line 0\n[T]Line 0");
-    assert.strictEqual(dec1.lines[54].words, "Line 54\n[T]Line 54");
+    assert.strictEqual(dec1.lines[34].words, "Line 34\n[T]Line 34");
 
-    // Confirm android-at POST dj=1 works standalone when dict-chrome-ex fails
+    // 60 Japanese lines -> android-at POST handles the ENTIRE song in 1 single request
+    const jpSixty = Array.from({ length: 60 }, (_, i) => makeLine(i * 100, "あ".repeat(10) + i));
     const rAt = await runScript({
-      body: makeColorLyrics({ language: "en", lines: [makeLine(0, "Alpha")] }),
+      body: makeColorLyrics({ language: "ja", lines: jpSixty }),
       translateHandler: (req, q) => {
         if (req.provider === "dict-chrome-ex") return { status: 403, body: "forbidden" };
         return { status: 200, body: defaultGoogleBody(req.provider, q) };
       },
     });
-    assert.deepStrictEqual(rAt.requests.map((r) => r.provider), ["dict-chrome-ex", "android-at"]);
-    assert.strictEqual(decodeColorLyrics(Buffer.from(rAt.result.body)).lines[0].words, "Alpha\n[T]Alpha");
+    const atReqs = rAt.requests.filter((r) => r.provider === "android-at");
+    assert.strictEqual(atReqs.length, 1);
+    assert.strictEqual(atReqs[0].method, "POST");
+    const atDec = decodeColorLyrics(Buffer.from(rAt.result.body));
+    assert.strictEqual(atDec.lines.length, 60);
+    assert.strictEqual(atDec.lines[59].words, "あ".repeat(10) + "59\n[T]" + "あ".repeat(10) + "59");
 
     // Confirm gtx works as final fallback
     const rGtx = await runScript({
@@ -876,31 +928,26 @@ async function runTests() {
     assert.deepStrictEqual({ ...result }, {});
   });
 
-  await test("batch splitting limits lines (50), raw chars, and CJK URL-encoded length <= 4200, and runs remaining batches in parallel", async () => {
-    const jpChars = ["あ", "い", "う", "え", "お", "か"];
-    const jpLines = jpChars.map((ch, idx) => makeLine(idx, ch.repeat(100)));
-    const resJp = await runScript({ body: makeColorLyrics({ language: "ja", lines: jpLines }) });
-    // Each 100-char Japanese line encodes to 900 chars: 4 lines fit (3609 <= 4200), 6 lines split into 2 batches (4 + 2).
+  await test("batch splitting limits lines (30), raw chars (1200), and CJK URL-encoded length <= 1800 on GET, and runs batches in parallel", async () => {
+    const jpChars = ["あ", "い", "う"];
+    // Each 99-char Japanese line encodes to 891 chars: 2 lines fit (1785 <= 1800), 3 lines split into 2 batches (2 + 1).
+    const jpThree = jpChars.map((ch, idx) => makeLine(idx, ch.repeat(99)));
+    const resJp = await runScript({ body: makeColorLyrics({ language: "ja", lines: jpThree }) });
     assert.strictEqual(resJp.requests.length, 2);
-    assert.strictEqual(extractQueries(resJp.requests[0]).length, 4);
-    assert.strictEqual(extractQueries(resJp.requests[1]).length, 2);
+    assert.strictEqual(extractQueries(resJp.requests[0]).length, 2);
+    assert.strictEqual(extractQueries(resJp.requests[1]).length, 1);
     for (const r of resJp.requests) {
       const encodedQ = r.url.slice(r.url.indexOf("&q=") + 3);
-      assert.ok(encodedQ.length <= 4200, "encoded q exceeded 4200: " + encodedQ.length);
+      assert.ok(encodedQ.length <= 1800, "encoded q exceeded 1800: " + encodedQ.length);
     }
 
-    // 10 unique 100-char Japanese lines -> 3 batches (4, 4, 2); verify batches 2 and 3 run concurrently
-    const jpTen = Array.from({ length: 10 }, (_, idx) => makeLine(idx, jpChars[idx % jpChars.length].repeat(99) + idx));
-    let callNum = 0;
+    // 6 unique 99-char Japanese lines -> 3 batches (2, 2, 2); verify all 3 run concurrently in 1 RTT
+    const jpSix = Array.from({ length: 6 }, (_, idx) => makeLine(idx, jpChars[idx % jpChars.length].repeat(98) + idx));
     let inFlight = 0;
     let maxParallel = 0;
     const resPar = await runScript({
-      body: makeColorLyrics({ language: "ja", lines: jpTen }),
+      body: makeColorLyrics({ language: "ja", lines: jpSix }),
       translateHandler: (req, q) => {
-        callNum++;
-        if (callNum === 1) {
-          return { status: 200, body: defaultGoogleBody(req.provider, q) };
-        }
         inFlight++;
         if (inFlight > maxParallel) maxParallel = inFlight;
         return new Promise((resolve) => {
@@ -912,13 +959,81 @@ async function runTests() {
       },
     });
     assert.strictEqual(resPar.requests.length, 3);
-    assert.strictEqual(maxParallel, 2);
-    assert.strictEqual(decodeColorLyrics(Buffer.from(resPar.result.body)).lines[9].words, jpChars[9 % 6].repeat(99) + "9\n[T]" + jpChars[9 % 6].repeat(99) + "9");
+    assert.strictEqual(maxParallel, 3);
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(resPar.result.body)).lines[5].words,
+      jpChars[5 % 3].repeat(98) + "5\n[T]" + jpChars[5 % 3].repeat(98) + "5",
+    );
 
     const tooLong = makeColorLyrics({ language: "en", lines: [makeLine(0, "x".repeat(4300))] });
     const resTooLong = await runScript({ body: tooLong });
     assert.strictEqual(resTooLong.requests.length, 0);
     assert.deepStrictEqual({ ...resTooLong.result }, {});
+  });
+
+  await test("remembers preferred provider and cools down failed provider across songs", async () => {
+    const store = {};
+    const r1 = await runScript({
+      store,
+      body: makeColorLyrics({ language: "en", lines: [makeLine(0, "Line A")] }),
+      translateHandler: (req, q) => {
+        if (req.provider === "dict-chrome-ex") return { status: 429, body: "limited" };
+        return { status: 200, body: defaultGoogleBody(req.provider, q) };
+      },
+    });
+    assert.deepStrictEqual(r1.requests.map((r) => r.provider), ["dict-chrome-ex", "android-at"]);
+    const saved = JSON.parse(store.spotify_lyrics_provider_v1);
+    assert.strictEqual(saved.preferred, "android-at");
+    assert.ok(saved.cooldowns["dict-chrome-ex"] > Date.now());
+
+    const r2 = await runScript({
+      store,
+      body: makeColorLyrics({ language: "en", lines: [makeLine(0, "Line B")] }),
+    });
+    assert.deepStrictEqual(r2.requests.map((r) => r.provider), ["android-at"]);
+    assert.strictEqual(decodeColorLyrics(Buffer.from(r2.result.body)).lines[0].words, "Line B\n[T]Line B");
+  });
+
+  await test("cold-start staggered hedge races different host after 450ms and cancels stalled primary without cooldown", async () => {
+    const store = {};
+    const started = Date.now();
+    const res = await runScript({
+      store,
+      body: makeColorLyrics({ language: "en", lines: [makeLine(0, "Hedge me")] }),
+      translateHandler: (req, q) => {
+        if (req.provider === "dict-chrome-ex") return { hang: true };
+        return new Promise((resolve) => {
+          setTimeout(() => resolve({ status: 200, body: defaultGoogleBody(req.provider, q) }), 20);
+        });
+      },
+    });
+    const elapsed = Date.now() - started;
+    assert.deepStrictEqual(res.requests.map((r) => r.provider), ["dict-chrome-ex", "android-at"]);
+    assert.ok(elapsed >= 400 && elapsed < 1200, "expected hedge win in 400-1200ms, got " + elapsed + "ms");
+    assert.strictEqual(decodeColorLyrics(Buffer.from(res.result.body)).lines[0].words, "Hedge me\n[T]Hedge me");
+    const saved = JSON.parse(store.spotify_lyrics_provider_v1);
+    assert.strictEqual(saved.preferred, "android-at");
+    assert.strictEqual(saved.cooldowns["dict-chrome-ex"], undefined);
+  });
+
+  await test("local content-hashed translation cache avoids duplicate Google calls without storing track IDs or tokens", async () => {
+    const store = {};
+    const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "Hello cache")] });
+
+    const r1 = await runScript({ store, body: song });
+    assert.strictEqual(r1.requests.length, 1);
+    assert.ok(store.spotify_lyrics_cache_v1);
+    assert.ok(!store.spotify_lyrics_cache_v1.includes("TRACK123SECRET"));
+    assert.ok(!store.spotify_lyrics_cache_v1.includes("secret-spotify-token"));
+
+    const r2 = await runScript({ store, body: song });
+    assert.strictEqual(r2.requests.length, 0);
+    assert.strictEqual(decodeColorLyrics(Buffer.from(r2.result.body)).lines[0].words, "Hello cache\n[T]Hello cache");
+    assert.ok(r2.logs.some((l) => /via cache \(0 batch\(es\)/.test(l)), r2.logs.join("\n"));
+
+    const r3 = await runScript({ store, body: song, argument: { lang: "ja" } });
+    assert.strictEqual(r3.requests.length, 1);
+    assert.ok(r3.requests[0].url.includes("tl=ja"));
   });
 
   await test("falls back to segment source matching when newline split count differs on gtx", async () => {
@@ -994,16 +1109,16 @@ async function runTests() {
     }
   });
 
-  await test("sets timeout units for Shadowrocket vs Loon and passes through within 4.5s hard budget when Google stalls", async () => {
+  await test("sets timeout units for Shadowrocket vs Loon and passes through within 2.8s hard budget when Google stalls", async () => {
     const input = makeColorLyrics({ language: "en", lines: [makeLine(0, "Slow")] });
 
     const sr = await runScript({ body: input, loon: false });
     assert.strictEqual(typeof sr.requests[0].timeout, "number");
-    assert.ok(sr.requests[0].timeout >= 1 && sr.requests[0].timeout <= 3, "expected seconds timeout, got " + sr.requests[0].timeout);
+    assert.ok(sr.requests[0].timeout >= 1 && sr.requests[0].timeout <= 2, "expected seconds timeout <= 2, got " + sr.requests[0].timeout);
 
     const ln = await runScript({ body: input, loon: true });
     assert.strictEqual(typeof ln.requests[0].timeout, "number");
-    assert.ok(ln.requests[0].timeout >= 300 && ln.requests[0].timeout <= 2500, "expected ms timeout, got " + ln.requests[0].timeout);
+    assert.ok(ln.requests[0].timeout >= 250 && ln.requests[0].timeout <= 1800, "expected ms timeout <= 1800, got " + ln.requests[0].timeout);
 
     const started = Date.now();
     const stalled = await runScript({
@@ -1012,10 +1127,11 @@ async function runTests() {
     });
     const elapsed = Date.now() - started;
     assert.deepStrictEqual({ ...stalled.result }, {});
-    assert.ok(elapsed >= 4000 && elapsed <= 6000, "expected ~4.5s budget exit, got " + elapsed + "ms");
+    assert.ok(elapsed >= 2400 && elapsed <= 3800, "expected ~2.8s budget exit, got " + elapsed + "ms");
     const errLog = stalled.logs.find((l) => /all providers failed/.test(l)) || "";
     assert.ok(errLog.includes("request timeout"), errLog);
     assert.ok(errLog.includes("budget exceeded"), errLog);
+    assert.ok(/\(\d+ms\)/.test(errLog), errLog);
   });
 
   await test("skips same-language lyrics, non-200, empty body, and network/JSON failures safely", async () => {

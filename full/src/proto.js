@@ -35,6 +35,7 @@ var SNAPSHOT_SWITCH_VERSION = [9, 1, 76];
 var LIVE_ASSIGNMENT_KEYS = {
   "ios-campfire-properties-impl.campfire_feature_enabled": "server",
   "ios-feature-sidedrawer-platform.is_list_page_enabled": "server",
+  "ios-feature-lyrics.lyrics_offline_enabled": "server",
   "ios-system-campaigns.wrapped_routing_destination": "fallback",
   "ios-betamax-sdkintegration.kub_on_wrapped_enabled": "fallback",
 };

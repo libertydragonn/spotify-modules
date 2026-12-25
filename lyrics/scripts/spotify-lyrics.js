@@ -9,8 +9,11 @@
  *   translation button. Optional mode=native injects BCP-47 tags into alternatives (field 9)
  *   and translation_languages (field 19).
  * - Multi-endpoint Google Translate fallback chain (dict-chrome-ex -> android-at -> ios-it -> gtx)
- *   with parallel batching and a 4.5s hard time budget so slow responses always pass through
- *   untouched before Spotify iOS times out.
+ *   with per-provider batching (single-shot POST on android-at; compact parallel GET batches
+ *   otherwise), preferred-provider memory & 5-min failure cooldown, cold-start staggered hedging
+ *   (450ms), local content-hashed translation cache (no track IDs/tokens stored), and a 2.8s hard
+ *   time budget so slow responses always pass through before Spotify iOS times out on 1st load.
+ * - Rewrites both LyricsLine (field 2) and preview_lines (field 17) in bilingual mode.
  * - Returns body-only via $done({ body }) / $done({ bodyBytes }) without mutating HTTP/2
  *   response headers (matching working Shadowrocket/Surge/Loon/Stash protobuf scripts).
  * - Supports both Protobuf (default) and JSON responses on:
@@ -19,13 +22,14 @@
  *     https://spclient.wg.spotify.com/color-lyrics/v2/(download/)track/<id>
  *
  * Privacy: ONLY deduplicated lyric text lines are sent to Google Translate without cookies.
- * Spotify headers, cookies, Authorization tokens, and track IDs are never forwarded.
+ * Spotify headers, cookies, Authorization tokens, and track IDs are never forwarded or cached.
  *
  * ColorLyricsResponse wire schema:
  *   ColorLyricsResponse  1: LyricsResponse
  *   LyricsResponse       1: sync_type (enum)       2: LyricsLine (repeated)
  *                        8: showTranslation (bool) 9: Alternative (repeated)
- *                        10: language (string)     19: translation_languages (repeated string)
+ *                        10: language (string)     17: preview_lines (repeated LyricsLine)
+ *                        19: translation_languages (repeated string)
  *   LyricsLine           1: start_time_ms          2: words (string)
  *                        3: syllables (repeated)
  *   Alternative          1: language (string)      2: lines (repeated string)
@@ -39,12 +43,17 @@
 const DEFAULT_LANG = "zh-TW";
 const DEFAULT_MODE = "bilingual";
 const LANG_RE = /^[a-z]{2,3}(?:-[A-Za-z]{2,4}){0,2}$/;
-const MAX_BATCH_CHARS = 2400;
-const MAX_BATCH_LINES = 50;
-const MAX_ENCODED_Q = 4200;
-const MAX_TOTAL_MS = 4500;
-const MAX_REQ_MS = 2500;
-const MIN_REMAINING_MS = 300;
+const MAX_TOTAL_MS = 2800;
+const MAX_REQ_MS = 1800;
+const HEDGE_DELAY_MS = 450;
+const MIN_REMAINING_MS = 250;
+const MAX_PARALLEL_BATCHES = 4;
+const PROVIDER_STORE_KEY = "spotify_lyrics_provider_v1";
+const PROVIDER_COOLDOWN_MS = 5 * 60 * 1000;
+const CACHE_STORE_KEY = "spotify_lyrics_cache_v1";
+const CACHE_MAX_ENTRIES = 16;
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_BATCH_LIMITS = { maxBatchChars: 1200, maxBatchLines: 30, maxEncodedQ: 1800 };
 
 const CHROME_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -57,7 +66,11 @@ const SAFARI_IOS_UA =
 const PROVIDERS = [
   {
     name: "dict-chrome-ex",
+    host: "clients5.google.com",
     method: "GET",
+    maxBatchChars: 1200,
+    maxBatchLines: 30,
+    maxEncodedQ: 1800,
     buildUrl: function (tl, batch) {
       return (
         "https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=" +
@@ -76,7 +89,11 @@ const PROVIDERS = [
   },
   {
     name: "android-at",
+    host: "translate.googleapis.com",
     method: "POST",
+    maxBatchChars: 4000,
+    maxBatchLines: 120,
+    maxEncodedQ: 20000,
     buildUrl: function (tl) {
       return (
         "https://translate.googleapis.com/translate_a/single?client=at&sl=auto&tl=" +
@@ -94,7 +111,11 @@ const PROVIDERS = [
   },
   {
     name: "ios-it",
+    host: "translate.google.com",
     method: "GET",
+    maxBatchChars: 1200,
+    maxBatchLines: 30,
+    maxEncodedQ: 1800,
     buildUrl: function (tl, batch) {
       return (
         "https://translate.google.com/translate_a/single?client=it&sl=auto&tl=" +
@@ -110,7 +131,11 @@ const PROVIDERS = [
   },
   {
     name: "gtx",
+    host: "translate.googleapis.com",
     method: "GET",
+    maxBatchChars: 1200,
+    maxBatchLines: 30,
+    maxEncodedQ: 1800,
     buildUrl: function (tl, batch) {
       return (
         "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=" +
@@ -369,7 +394,42 @@ function injectAlternativeProto(colorLyricsBytes, spotifyLang, translatedLines) 
   return result.hit ? result.bytes : null;
 }
 
-function injectBilingualProto(colorLyricsBytes, originalLines, translatedLines) {
+function tryParseFields(buf) {
+  try {
+    return parseFields(buf);
+  } catch (e) {
+    return null;
+  }
+}
+
+function rewriteLyricsLine(fieldNo, payload, orig, trans, isSyllableSynced) {
+  const sub = tryParseFields(payload);
+  if (!sub) return null;
+  let hasWords = false;
+  for (let j = 0; j < sub.length; j++) {
+    if (sub[j].no === 2 && sub[j].wire === 2) {
+      hasWords = true;
+      break;
+    }
+  }
+  if (!hasWords) return null;
+  const trimmedOrig = String(orig || "").trim();
+  const shouldAppend = Boolean(trimmedOrig && trimmedOrig !== "♪" && trans && trans !== orig);
+  if (!shouldAppend && !isSyllableSynced) return null;
+  const lineOut = [];
+  for (let j = 0; j < sub.length; j++) {
+    const sf = sub[j];
+    if (sf.no === 3) continue;
+    if (sf.no === 2 && sf.wire === 2 && shouldAppend) {
+      lineOut.push(encodeLengthDelimited(2, utf8Encode(orig + "\n" + trans)));
+    } else {
+      lineOut.push(sf.raw);
+    }
+  }
+  return encodeLengthDelimited(fieldNo, concat(lineOut));
+}
+
+function injectBilingualProto(colorLyricsBytes, originalLines, translatedLines, transMap) {
   const result = mapField(colorLyricsBytes, 1, function (lyricsPayload) {
     const fields = parseFields(lyricsPayload);
     let isSyllableSynced = false;
@@ -392,23 +452,26 @@ function injectBilingualProto(colorLyricsBytes, originalLines, translatedLines) 
         const orig = originalLines[lineIdx] || "";
         const trans = translatedLines[lineIdx] || "";
         lineIdx++;
-        const trimmedOrig = orig.trim();
-        const shouldAppend = Boolean(trimmedOrig && trimmedOrig !== "♪" && trans && trans !== orig);
-        if (!shouldAppend && !isSyllableSynced) {
-          out.push(f.raw);
-        } else {
-          const sub = parseFields(f.payload);
-          const lineOut = [];
-          for (let j = 0; j < sub.length; j++) {
-            const sf = sub[j];
-            if (sf.no === 3) continue;
-            if (sf.no === 2 && sf.wire === 2 && shouldAppend) {
-              lineOut.push(encodeLengthDelimited(2, utf8Encode(orig + "\n" + trans)));
-            } else {
-              lineOut.push(sf.raw);
+        const rewritten = rewriteLyricsLine(2, f.payload, orig, trans, isSyllableSynced);
+        out.push(rewritten || f.raw);
+      } else if (f.no === 17 && f.wire === 2) {
+        const pSub = tryParseFields(f.payload);
+        let pOrig = null;
+        if (pSub) {
+          for (let j = 0; j < pSub.length; j++) {
+            if (pSub[j].no === 2 && pSub[j].wire === 2) {
+              pOrig = utf8Decode(pSub[j].payload);
+              break;
             }
           }
-          out.push(encodeLengthDelimited(2, concat(lineOut)));
+        }
+        if (pOrig === null) {
+          out.push(f.raw);
+        } else {
+          const pKey = pOrig.trim();
+          const pTrans = transMap && transMap.has(pKey) ? transMap.get(pKey) : pOrig;
+          const rewrittenPreview = rewriteLyricsLine(17, f.payload, pOrig, pTrans, isSyllableSynced);
+          out.push(rewrittenPreview || f.raw);
         }
       } else {
         out.push(f.raw);
@@ -548,7 +611,8 @@ function collectUniqueLines(lines) {
   return unique;
 }
 
-function buildBatches(lines) {
+function buildBatches(lines, limits) {
+  const lim = limits || DEFAULT_BATCH_LIMITS;
   const batches = [];
   let current = [];
   let chars = 0;
@@ -556,12 +620,12 @@ function buildBatches(lines) {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const lineEncoded = encodeURIComponent(line).length;
-    if (lineEncoded > MAX_ENCODED_Q) continue;
+    if (line.length > lim.maxBatchChars || lineEncoded > lim.maxEncodedQ) continue;
     const addedRaw = line.length + (current.length > 0 ? 1 : 0);
     const addedEncoded = lineEncoded + (current.length > 0 ? 3 : 0);
     if (
       current.length > 0 &&
-      (current.length >= MAX_BATCH_LINES || chars + addedRaw > MAX_BATCH_CHARS || encodedChars + addedEncoded > MAX_ENCODED_Q)
+      (current.length >= lim.maxBatchLines || chars + addedRaw > lim.maxBatchChars || encodedChars + addedEncoded > lim.maxEncodedQ)
     ) {
       batches.push(current);
       current = [];
@@ -574,6 +638,158 @@ function buildBatches(lines) {
   }
   if (current.length > 0) batches.push(current);
   return batches;
+}
+
+function canTranslateAny(lines) {
+  for (let i = 0; i < PROVIDERS.length; i++) {
+    if (buildBatches(lines, PROVIDERS[i]).length > 0) return true;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Persistent store helpers (provider preference/cooldown + content-hashed translation cache).
+
+function readStore(key) {
+  try {
+    if (typeof $persistentStore !== "undefined" && typeof $persistentStore.read === "function") {
+      return $persistentStore.read(key);
+    }
+    if (typeof $prefs !== "undefined" && typeof $prefs.valueForKey === "function") {
+      return $prefs.valueForKey(key);
+    }
+  } catch (e) {}
+  return null;
+}
+
+function writeStore(key, value) {
+  try {
+    if (typeof $persistentStore !== "undefined" && typeof $persistentStore.write === "function") {
+      $persistentStore.write(value, key);
+    } else if (typeof $prefs !== "undefined" && typeof $prefs.setValueForKey === "function") {
+      $prefs.setValueForKey(value, key);
+    }
+  } catch (e) {}
+}
+
+function loadProviderState(now) {
+  const state = { preferred: null, cooldowns: {} };
+  const raw = readStore(PROVIDER_STORE_KEY);
+  if (!raw) return state;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object") {
+      if (typeof parsed.preferred === "string" && parsed.preferred) state.preferred = parsed.preferred;
+      if (parsed.cooldowns && typeof parsed.cooldowns === "object") {
+        const keys = Object.keys(parsed.cooldowns);
+        for (let i = 0; i < keys.length; i++) {
+          const exp = parsed.cooldowns[keys[i]];
+          if (typeof exp === "number" && exp > now) state.cooldowns[keys[i]] = exp;
+        }
+      }
+    }
+  } catch (e) {}
+  return state;
+}
+
+function saveProviderState(state) {
+  writeStore(PROVIDER_STORE_KEY, JSON.stringify(state));
+}
+
+function buildProviderOrder(state, now) {
+  const healthy = [];
+  const cooled = [];
+  const healthySet = new Set();
+  for (let i = 0; i < PROVIDERS.length; i++) {
+    const exp = state.cooldowns[PROVIDERS[i].name];
+    if (typeof exp === "number" && exp > now) {
+      cooled.push(i);
+    } else {
+      healthy.push(i);
+      healthySet.add(i);
+    }
+  }
+  let hasPreferred = false;
+  if (state.preferred) {
+    for (let i = 0; i < healthy.length; i++) {
+      if (PROVIDERS[healthy[i]].name === state.preferred) {
+        const prefIdx = healthy.splice(i, 1)[0];
+        healthy.unshift(prefIdx);
+        hasPreferred = true;
+        break;
+      }
+    }
+  }
+  return { order: healthy.concat(cooled), hasPreferred, healthySet };
+}
+
+function hex32(val) {
+  return ("00000000" + (val >>> 0).toString(16)).slice(-8);
+}
+
+function hashCacheKey(str) {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x811c9dc5 ^ 0x9e3779b9;
+  for (let i = 0; i < str.length; i++) {
+    const c = str.charCodeAt(i);
+    h1 ^= c;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= c + (i & 0xff);
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return hex32(h1) + hex32(h2);
+}
+
+function readLyricsCache(cacheKey, uniqueLines, now) {
+  const raw = readStore(CACHE_STORE_KEY);
+  if (!raw) return null;
+  try {
+    const all = JSON.parse(raw);
+    if (!all || typeof all !== "object") return null;
+    const entry = all[cacheKey];
+    if (!entry || typeof entry.at !== "number" || now - entry.at >= CACHE_TTL_MS) return null;
+    if (!Array.isArray(entry.lines) || entry.lines.length !== uniqueLines.length) return null;
+    const map = new Map();
+    for (let i = 0; i < uniqueLines.length; i++) {
+      if (typeof entry.lines[i] !== "string") return null;
+      map.set(uniqueLines[i], entry.lines[i]);
+    }
+    return map;
+  } catch (e) {
+    return null;
+  }
+}
+
+function writeLyricsCache(cacheKey, uniqueLines, transMap, now) {
+  let all = {};
+  const raw = readStore(CACHE_STORE_KEY);
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) all = parsed;
+    } catch (e) {}
+  }
+  const keys = Object.keys(all);
+  for (let i = 0; i < keys.length; i++) {
+    const e = all[keys[i]];
+    if (!e || typeof e.at !== "number" || now - e.at >= CACHE_TTL_MS || !Array.isArray(e.lines)) {
+      delete all[keys[i]];
+    }
+  }
+  const translated = [];
+  for (let i = 0; i < uniqueLines.length; i++) {
+    translated.push(transMap.get(uniqueLines[i]));
+  }
+  all[cacheKey] = { at: now, lines: translated };
+  const kept = Object.keys(all);
+  if (kept.length > CACHE_MAX_ENTRIES) {
+    kept.sort(function (a, b) {
+      return all[a].at - all[b].at;
+    });
+    const drop = kept.length - CACHE_MAX_ENTRIES;
+    for (let i = 0; i < drop; i++) delete all[kept[i]];
+  }
+  writeStore(CACHE_STORE_KEY, JSON.stringify(all));
 }
 
 function mapJoinedOrPairs(joined, pairs, batch, transMap) {
@@ -677,7 +893,37 @@ function parseGooglePayload(bodyText, batch, transMap) {
   throw new Error("unexpected Google Translate payload");
 }
 
-function withTimeout(promise, ms, label) {
+function makeControlError(message, noCooldown) {
+  const err = new Error(message);
+  if (noCooldown) err.noCooldown = true;
+  return err;
+}
+
+function createCancelToken() {
+  const token = {
+    cancelled: false,
+    listeners: [],
+    onCancel: function (fn) {
+      if (token.cancelled) fn();
+      else token.listeners.push(fn);
+    },
+    cancel: function () {
+      if (token.cancelled) return;
+      token.cancelled = true;
+      const list = token.listeners;
+      token.listeners = [];
+      for (let i = 0; i < list.length; i++) {
+        list[i]();
+      }
+    },
+  };
+  return token;
+}
+
+function withTimeout(promise, ms, label, cancelToken) {
+  if (cancelToken && cancelToken.cancelled) {
+    return Promise.reject(makeControlError("cancelled", true));
+  }
   if (typeof setTimeout !== "function") return promise;
   return new Promise(function (resolve, reject) {
     let settled = false;
@@ -686,6 +932,14 @@ function withTimeout(promise, ms, label) {
       settled = true;
       reject(new Error(label));
     }, Math.max(1, ms));
+    if (cancelToken) {
+      cancelToken.onCancel(function () {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(makeControlError("cancelled", true));
+      });
+    }
     promise.then(
       function (value) {
         if (settled) return;
@@ -703,7 +957,10 @@ function withTimeout(promise, ms, label) {
   });
 }
 
-function sendHttpRequest(method, url, headers, body, timeoutMs) {
+function sendHttpRequest(method, url, headers, body, timeoutMs, cancelToken) {
+  if (cancelToken && cancelToken.cancelled) {
+    return Promise.reject(makeControlError("cancelled", true));
+  }
   if (typeof $task !== "undefined" && typeof $task.fetch === "function") {
     const req = { url, method, headers };
     if (body !== undefined) req.body = body;
@@ -714,6 +971,7 @@ function sendHttpRequest(method, url, headers, body, timeoutMs) {
       }),
       timeoutMs,
       "request timeout",
+      cancelToken,
     );
   }
   if (typeof $httpClient !== "undefined") {
@@ -736,6 +994,7 @@ function sendHttpRequest(method, url, headers, body, timeoutMs) {
         }),
         timeoutMs,
         "request timeout",
+        cancelToken,
       );
     }
     if (method === "GET" && typeof $httpClient.get === "function") {
@@ -749,66 +1008,222 @@ function sendHttpRequest(method, url, headers, body, timeoutMs) {
         }),
         timeoutMs,
         "request timeout",
+        cancelToken,
       );
     }
   }
   return Promise.reject(new Error("no supported HTTP client available"));
 }
 
-async function translateBatch(batch, startIndex, googleLang, deadline) {
-  const failures = [];
-  for (let offset = 0; offset < PROVIDERS.length; offset++) {
-    const remaining = deadline - Date.now();
-    if (remaining < MIN_REMAINING_MS) {
-      failures.push("budget exceeded");
-      break;
-    }
-    const idx = (startIndex + offset) % PROVIDERS.length;
-    const provider = PROVIDERS[idx];
-    const reqTimeoutMs = Math.min(MAX_REQ_MS, remaining);
-    const url = provider.buildUrl(googleLang, batch);
-    const body = provider.buildBody ? provider.buildBody(batch) : undefined;
-    try {
-      const resp = await sendHttpRequest(provider.method, url, provider.headers, body, reqTimeoutMs);
-      if (resp.status !== 200) {
-        failures.push(provider.name + ": HTTP " + resp.status);
-        continue;
+async function runSingleBatch(provider, batch, googleLang, deadline, cancelToken) {
+  if (cancelToken && cancelToken.cancelled) throw makeControlError("cancelled", true);
+  const remaining = deadline - Date.now();
+  if (remaining < MIN_REMAINING_MS) throw makeControlError("budget exceeded", true);
+  const reqTimeoutMs = Math.min(MAX_REQ_MS, remaining);
+  const url = provider.buildUrl(googleLang, batch);
+  const body = provider.buildBody ? provider.buildBody(batch) : undefined;
+  const resp = await sendHttpRequest(provider.method, url, provider.headers, body, reqTimeoutMs, cancelToken);
+  if (resp.status !== 200) throw new Error("HTTP " + resp.status);
+  const batchMap = new Map();
+  parseGooglePayload(String(resp.body || ""), batch, batchMap);
+  return batchMap;
+}
+
+async function translateWithProvider(providerIdx, lines, googleLang, deadline, targetMap, cancelToken) {
+  const provider = PROVIDERS[providerIdx];
+  const batches = buildBatches(lines, provider);
+  if (batches.length === 0) throw makeControlError("no translatable batches", true);
+
+  for (let start = 0; start < batches.length; start += MAX_PARALLEL_BATCHES) {
+    if (cancelToken && cancelToken.cancelled) throw makeControlError("cancelled", true);
+    const chunk = batches.slice(start, start + MAX_PARALLEL_BATCHES);
+    const results = await Promise.all(
+      chunk.map(function (batch) {
+        return runSingleBatch(provider, batch, googleLang, deadline, cancelToken).then(
+          function (batchMap) {
+            return { ok: true, batchMap };
+          },
+          function (err) {
+            return { ok: false, err };
+          },
+        );
+      }),
+    );
+    let firstErr = null;
+    for (let i = 0; i < results.length; i++) {
+      if (results[i].ok) {
+        results[i].batchMap.forEach(function (v, k) {
+          targetMap.set(k, v);
+        });
+      } else if (!firstErr) {
+        firstErr = results[i].err;
       }
-      const batchMap = new Map();
-      parseGooglePayload(String(resp.body || ""), batch, batchMap);
-      return { batchMap, providerIdx: idx, providerName: provider.name };
-    } catch (e) {
-      failures.push(provider.name + ": " + (e && e.message ? e.message : e));
     }
+    if (firstErr) throw firstErr;
   }
-  throw new Error("all providers failed: " + failures.join("; "));
+
+  return { providerIdx, providerName: provider.name, batchCount: batches.length };
+}
+
+function mergeMap(src, dst) {
+  src.forEach(function (v, k) {
+    dst.set(k, v);
+  });
 }
 
 async function translateLines(uniqueLines, googleLang, deadline) {
-  const batches = buildBatches(uniqueLines);
+  const now = Date.now();
+  const cacheKey = hashCacheKey(googleLang + "\0" + uniqueLines.join("\n"));
+  const cachedMap = readLyricsCache(cacheKey, uniqueLines, now);
+  if (cachedMap) {
+    return { transMap: cachedMap, providerName: "cache", batchCount: 0 };
+  }
+
+  const state = loadProviderState(now);
+  const ordering = buildProviderOrder(state, now);
+  const order = ordering.order;
   const transMap = new Map();
+  const failures = [];
+  const tried = new Set();
 
-  const first = await translateBatch(batches[0], 0, googleLang, deadline);
-  first.batchMap.forEach(function (v, k) {
-    transMap.set(k, v);
-  });
-  let lastProvider = first.providerName;
-
-  if (batches.length > 1) {
-    const rest = await Promise.all(
-      batches.slice(1).map(function (batch) {
-        return translateBatch(batch, first.providerIdx, googleLang, deadline);
-      }),
-    );
-    for (let i = 0; i < rest.length; i++) {
-      rest[i].batchMap.forEach(function (v, k) {
-        transMap.set(k, v);
-      });
-      lastProvider = rest[i].providerName;
+  function recordFailure(providerName, err) {
+    const msg = err && err.message ? err.message : String(err);
+    if (msg !== "cancelled") failures.push(providerName + ": " + msg);
+    if (!err || !err.noCooldown) {
+      state.cooldowns[providerName] = Date.now() + PROVIDER_COOLDOWN_MS;
     }
   }
 
-  return { transMap, providerName: lastProvider, batchCount: batches.length };
+  function finishSuccess(providerName, batchCount) {
+    state.preferred = providerName;
+    delete state.cooldowns[providerName];
+    saveProviderState(state);
+    let complete = true;
+    let changed = false;
+    for (let i = 0; i < uniqueLines.length; i++) {
+      if (!transMap.has(uniqueLines[i])) {
+        complete = false;
+        break;
+      }
+      if (transMap.get(uniqueLines[i]) !== uniqueLines[i]) changed = true;
+    }
+    if (complete && changed) {
+      writeLyricsCache(cacheKey, uniqueLines, transMap, Date.now());
+    }
+    return { transMap, providerName, batchCount };
+  }
+
+  // Cold-start staggered hedge: only when no healthy preferred provider is remembered.
+  if (!ordering.hasPreferred && order.length >= 2 && typeof setTimeout === "function") {
+    const primaryIdx = order[0];
+    let hedgeIdx = -1;
+    for (let i = 1; i < order.length; i++) {
+      const candidate = order[i];
+      if (
+        PROVIDERS[candidate].host !== PROVIDERS[primaryIdx].host &&
+        ordering.healthySet.has(candidate)
+      ) {
+        hedgeIdx = candidate;
+        break;
+      }
+    }
+    if (
+      hedgeIdx !== -1 &&
+      deadline - Date.now() > HEDGE_DELAY_MS + MIN_REMAINING_MS &&
+      buildBatches(uniqueLines, PROVIDERS[primaryIdx]).length > 0 &&
+      buildBatches(uniqueLines, PROVIDERS[hedgeIdx]).length > 0
+    ) {
+      const primaryCancel = createCancelToken();
+      const hedgeCancel = createCancelToken();
+      const primaryMap = new Map();
+      const hedgeMap = new Map();
+      let hedgeLaunched = false;
+      let hedgeDone = false;
+      let primaryDone = false;
+      let primaryErr = null;
+      let hedgeErr = null;
+      let winner = null;
+
+      const raceResult = await new Promise(function (resolve) {
+        const hedgeTimer = setTimeout(function () {
+          if (winner || primaryDone) return;
+          hedgeLaunched = true;
+          translateWithProvider(hedgeIdx, uniqueLines, googleLang, deadline, hedgeMap, hedgeCancel).then(
+            function (res) {
+              hedgeDone = true;
+              if (!winner) {
+                winner = { idx: hedgeIdx, name: res.providerName, map: hedgeMap, batchCount: res.batchCount };
+                primaryCancel.cancel();
+                resolve({ winner });
+              }
+            },
+            function (err) {
+              hedgeDone = true;
+              hedgeErr = err;
+              if (!winner && primaryDone) resolve({ winner: null });
+            },
+          );
+        }, HEDGE_DELAY_MS);
+
+        translateWithProvider(primaryIdx, uniqueLines, googleLang, deadline, primaryMap, primaryCancel).then(
+          function (res) {
+            primaryDone = true;
+            clearTimeout(hedgeTimer);
+            if (!winner) {
+              winner = { idx: primaryIdx, name: res.providerName, map: primaryMap, batchCount: res.batchCount };
+              hedgeCancel.cancel();
+              resolve({ winner });
+            }
+          },
+          function (err) {
+            primaryDone = true;
+            primaryErr = err;
+            clearTimeout(hedgeTimer);
+            if (!winner && (!hedgeLaunched || hedgeDone)) resolve({ winner: null });
+          },
+        );
+      });
+
+      tried.add(primaryIdx);
+      if (hedgeLaunched) tried.add(hedgeIdx);
+      if (primaryErr && (!raceResult.winner || raceResult.winner.idx !== primaryIdx)) {
+        recordFailure(PROVIDERS[primaryIdx].name, primaryErr);
+      }
+      if (hedgeLaunched && hedgeErr && (!raceResult.winner || raceResult.winner.idx !== hedgeIdx)) {
+        recordFailure(PROVIDERS[hedgeIdx].name, hedgeErr);
+      }
+      if (raceResult.winner) {
+        mergeMap(raceResult.winner.map, transMap);
+        return finishSuccess(raceResult.winner.name, raceResult.winner.batchCount);
+      }
+      mergeMap(primaryMap, transMap);
+      mergeMap(hedgeMap, transMap);
+    }
+  }
+
+  for (let i = 0; i < order.length; i++) {
+    const idx = order[i];
+    if (tried.has(idx)) continue;
+    const remainingLines = uniqueLines.filter(function (l) {
+      return !transMap.has(l);
+    });
+    if (remainingLines.length === 0) break;
+    if (deadline - Date.now() < MIN_REMAINING_MS) {
+      failures.push("budget exceeded");
+      break;
+    }
+    const provider = PROVIDERS[idx];
+    const token = createCancelToken();
+    try {
+      const res = await translateWithProvider(idx, remainingLines, googleLang, deadline, transMap, token);
+      return finishSuccess(res.providerName, res.batchCount);
+    } catch (e) {
+      recordFailure(provider.name, e);
+    }
+  }
+
+  saveProviderState(state);
+  throw new Error("all providers failed: " + failures.join("; "));
 }
 
 function finishBinary(bytes, isQuanX) {
@@ -840,8 +1255,25 @@ function formatSummary(format, lang, lineCount, alts, official, fieldNos, target
   return msg + " target=" + targetLang + " (" + spotifyLang + "/" + googleLang + ")";
 }
 
+function applyJsonBilingualLines(lineObjs, transMap, wasSyllableSynced) {
+  if (!Array.isArray(lineObjs)) return;
+  for (let i = 0; i < lineObjs.length; i++) {
+    const lineObj = lineObjs[i];
+    if (!lineObj) continue;
+    const orig = typeof lineObj.words === "string" ? lineObj.words : "";
+    const trimmedOrig = orig.trim();
+    const trans = transMap.has(trimmedOrig) ? transMap.get(trimmedOrig) : orig;
+    const shouldAppend = Boolean(trimmedOrig && trimmedOrig !== "♪" && trans && trans !== orig);
+    if (shouldAppend) lineObj.words = orig + "\n" + trans;
+    if ((shouldAppend || wasSyllableSynced) && Array.isArray(lineObj.syllables)) {
+      lineObj.syllables = [];
+    }
+  }
+}
+
 async function main() {
-  const deadline = Date.now() + MAX_TOTAL_MS;
+  const started = Date.now();
+  const deadline = started + MAX_TOTAL_MS;
   const status = $response.status !== undefined ? $response.status : $response.statusCode;
   if (status !== 200) {
     console.log("spotify-lyrics: status " + status + ", pass-through");
@@ -916,7 +1348,7 @@ async function main() {
       return line && typeof line.words === "string" ? line.words : "";
     });
     const unique = collectUniqueLines(originalLines);
-    if (unique.length === 0 || buildBatches(unique).length === 0) return $done({});
+    if (unique.length === 0 || !canTranslateAny(unique)) return $done({});
 
     const translated = await translateLines(unique, googleLang, deadline);
     const translatedLines = originalLines.map(function (w) {
@@ -934,18 +1366,8 @@ async function main() {
     if (mode === "bilingual") {
       const wasSyllableSynced = lyrics.syncType === "SYLLABLE_SYNCED";
       if (wasSyllableSynced) lyrics.syncType = "LINE_SYNCED";
-      for (let i = 0; i < lyrics.lines.length; i++) {
-        const lineObj = lyrics.lines[i];
-        if (!lineObj) continue;
-        const orig = originalLines[i];
-        const trans = translatedLines[i];
-        const trimmedOrig = orig.trim();
-        const shouldAppend = Boolean(trimmedOrig && trimmedOrig !== "♪" && trans && trans !== orig);
-        if (shouldAppend) lineObj.words = orig + "\n" + trans;
-        if ((shouldAppend || wasSyllableSynced) && Array.isArray(lineObj.syllables)) {
-          lineObj.syllables = [];
-        }
-      }
+      applyJsonBilingualLines(lyrics.lines, translated.transMap, wasSyllableSynced);
+      applyJsonBilingualLines(lyrics.previewLines, translated.transMap, wasSyllableSynced);
     } else {
       const kept = existing.filter(function (alt) {
         return !alt || String(alt.language || "").toLowerCase() !== spotifyLang.toLowerCase();
@@ -975,7 +1397,9 @@ async function main() {
         (lyrics.language || "auto") +
         " -> " +
         spotifyLang +
-        ")",
+        ", " +
+        (Date.now() - started) +
+        "ms)",
     );
     const outText = JSON.stringify(obj);
     if (bodyIsString) return $done({ body: outText });
@@ -1023,7 +1447,7 @@ async function main() {
   }
 
   const unique = collectUniqueLines(info.lines);
-  if (unique.length === 0 || buildBatches(unique).length === 0) return $done({});
+  if (unique.length === 0 || !canTranslateAny(unique)) return $done({});
 
   const translated = await translateLines(unique, googleLang, deadline);
   const translatedLines = info.lines.map(function (w) {
@@ -1040,7 +1464,7 @@ async function main() {
 
   const outBytes =
     mode === "bilingual"
-      ? injectBilingualProto(binaryBody, info.lines, translatedLines)
+      ? injectBilingualProto(binaryBody, info.lines, translatedLines, translated.transMap)
       : injectAlternativeProto(binaryBody, spotifyLang, translatedLines);
   if (!outBytes) {
     console.log("spotify-lyrics: failed to locate lyrics field, pass-through");
@@ -1057,12 +1481,21 @@ async function main() {
       (info.language || "auto") +
       " -> " +
       spotifyLang +
-      ")",
+      ", " +
+      (Date.now() - started) +
+      "ms)",
   );
   finishBinary(outBytes, isQuanX);
 }
 
+const SCRIPT_STARTED = Date.now();
 main().catch(function (e) {
-  console.log("spotify-lyrics: error " + (e && e.message ? e.message : e) + ", pass-through");
+  console.log(
+    "spotify-lyrics: error " +
+      (e && e.message ? e.message : e) +
+      " (" +
+      (Date.now() - SCRIPT_STARTED) +
+      "ms), pass-through",
+  );
   $done({});
 });
