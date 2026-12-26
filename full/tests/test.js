@@ -393,4 +393,49 @@ test("Wrapped assignments use live server values, or keep the snapshot ones when
   }
 });
 
+test("spot-NoScrollAd.js fast-exits on real Premium accounts and still hides field 30 on free accounts", () => {
+  const scrollScript = fs.readFileSync(path.join(ROOT, "scripts", "spot-NoScrollAd.js"), "utf8");
+  const scrollBody = msg(ld(30, Buffer.from("ad-block-payload")), str(1, "keep"));
+  const runScroll = (store) => {
+    let result;
+    const logs = [];
+    const sandbox = {
+      $response: { body: new Uint8Array(scrollBody) },
+      $done: (v) => { result = v; },
+      console: { log: (l) => logs.push(l) },
+      Uint8Array, Math, Error,
+    };
+    if (store) {
+      sandbox.$persistentStore = { read: (k) => (store[k] !== undefined ? store[k] : null) };
+    }
+    vm.runInNewContext(scrollScript, sandbox, { filename: "spot-NoScrollAd.js" });
+    return { result, logs };
+  };
+
+  const prem = runScroll({ spotify_proto_real_premium: "1" });
+  assert.deepStrictEqual(Object.keys(prem.result), []);
+  assert.strictEqual(prem.logs.length, 0, "should skip decoding and logging for real Premium");
+
+  const free = runScroll({ spotify_proto_real_premium: "0" });
+  const outFields = fields(Buffer.from(free.result.body));
+  assert.ok(outFields.some((f) => f.no === 1000), "field 30 should be renamed to 1000");
+  assert.ok(!outFields.some((f) => f.no === 30));
+});
+
+test("spot-gabo.js returns empty 200 without alt-svc header or console log", () => {
+  const gaboScript = fs.readFileSync(path.join(ROOT, "scripts", "spot-gabo.js"), "utf8");
+  let result;
+  const logs = [];
+  vm.runInNewContext(gaboScript, {
+    $done: (v) => { result = v; },
+    console: { log: (l) => logs.push(l) },
+    Date,
+  }, { filename: "spot-gabo.js" });
+  assert.strictEqual(result.response.status, 200);
+  assert.strictEqual(result.response.body, "");
+  const headerKeys = Object.keys(result.response.headers).map((k) => k.toLowerCase());
+  assert.ok(!headerKeys.includes("alt-svc"), "alt-svc must not be returned");
+  assert.strictEqual(logs.length, 0);
+});
+
 console.log(passed + " tests passed");

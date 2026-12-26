@@ -95,8 +95,8 @@ const OPENROUTER_MODEL_RE = /^[A-Za-z0-9._:/-]+$/;
 const CF_ACCOUNT_ID_RE = /^[a-fA-F0-9]{16,64}$/;
 const CF_MODEL_RE = /^@[A-Za-z0-9._/-]+$/;
 const CACHE_STORE_KEY = "spotify_lyrics_cache_v1";
-const CACHE_MAX_ENTRIES = 16;
-const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const CACHE_MAX_ENTRIES = 48;
+const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const DEFAULT_BATCH_LIMITS = { maxBatchChars: 1200, maxBatchLines: 30, maxEncodedQ: 1800 };
 
 const CHROME_UA =
@@ -1066,7 +1066,9 @@ function loadProviderState(now) {
 }
 
 function saveProviderState(state) {
-  writeStore(PROVIDER_STORE_KEY, JSON.stringify(state));
+  const next = JSON.stringify({ preferred: state.preferred || "", cooldowns: state.cooldowns || {} });
+  if (readStore(PROVIDER_STORE_KEY) === next) return;
+  writeStore(PROVIDER_STORE_KEY, next);
 }
 
 function loadAiState(now) {
@@ -1087,7 +1089,12 @@ function loadAiState(now) {
 }
 
 function saveAiState(state) {
-  writeStore(AI_STATE_STORE_KEY, JSON.stringify({ cooldowns: state.cooldowns }));
+  const cooldowns = state.cooldowns || {};
+  const existing = readStore(AI_STATE_STORE_KEY);
+  if (!existing && Object.keys(cooldowns).length === 0) return;
+  const next = JSON.stringify({ cooldowns });
+  if (existing === next) return;
+  writeStore(AI_STATE_STORE_KEY, next);
 }
 
 function buildProviderOrder(state, now) {

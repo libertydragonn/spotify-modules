@@ -1776,7 +1776,9 @@ async function runTests() {
       decodeColorLyrics(Buffer.from(r1.result.body)).lines.map((l) => l.words),
       ["Line one\n第一句", "Line two\n第二句"],
     );
-    const saved = JSON.parse(store.spotify_lyrics_ai_state_v1);
+    const saved = store.spotify_lyrics_ai_state_v1
+      ? JSON.parse(store.spotify_lyrics_ai_state_v1)
+      : { cooldowns: {} };
     assert.strictEqual(saved.cooldowns["gemini:gemini-helium"], undefined);
     assert.strictEqual(saved.cooldowns["gemini:gemini-4-hydrogen"], undefined);
     assert.strictEqual(saved.cooldowns["gemini:gemini-3.5-flash-lite"], undefined);
@@ -2865,6 +2867,95 @@ async function runTests() {
       decodeColorLyrics(Buffer.from(resB.result.body)).lines[0].words,
       "Four tier cascade\n快速串聯CF  〔Cloudflare Llama 3.3〕",
     );
+  });
+
+  await test("skips redundant persistentStore writes on unchanged state and retains 20 songs under 48-entry / 7-day cache", async () => {
+    const baseNow = 1_700_000_000_000;
+    const futureCd = baseNow + 10 * 60 * 1000;
+    const rawStore = {
+      spotify_lyrics_provider_v1: JSON.stringify({ preferred: "android-at", cooldowns: {} }),
+      spotify_lyrics_ai_state_v1: JSON.stringify({
+        cooldowns: {
+          "gemini:gemini-helium": futureCd,
+          "gemini:gemini-4-hydrogen": futureCd,
+          "gemini:gemini-3.5-flash-lite": futureCd,
+          "gemini:gemini-3.1-flash-lite": futureCd,
+        },
+      }),
+    };
+    const writes = [];
+    const trackedStore = new Proxy(rawStore, {
+      set(target, prop, value) {
+        writes.push(String(prop));
+        target[prop] = String(value);
+        return true;
+      },
+    });
+
+    const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "No redundant write")] });
+    const rCooldown = await runScript({
+      store: trackedStore,
+      body: song,
+      nowFn: () => baseNow,
+      argument: "lang=zh-TW&mode=bilingual&cache=false&geminiKey=AIzaCD",
+      translateHandler: (req, q) => {
+        assert.strictEqual(req.provider, "android-at");
+        return { status: 200, body: defaultGoogleBody(req.provider, q, () => "無重複寫入") };
+      },
+    });
+    assert.strictEqual(decodeColorLyrics(Buffer.from(rCooldown.result.body)).lines[0].words, "No redundant write\n無重複寫入");
+    assert.strictEqual(writes.includes("spotify_lyrics_ai_state_v1"), false, "unchanged AI state must not rewrite store");
+    assert.strictEqual(writes.includes("spotify_lyrics_provider_v1"), false, "unchanged provider state must not rewrite store");
+
+    // Empty initial AI state is not persisted when primary succeeds cleanly
+    const cleanWrites = [];
+    const cleanStore = new Proxy({}, {
+      set(target, prop, value) {
+        cleanWrites.push(String(prop));
+        target[prop] = String(value);
+        return true;
+      },
+    });
+    await runScript({
+      store: cleanStore,
+      body: song,
+      nowFn: () => baseNow,
+      argument: "lang=zh-TW&mode=bilingual&cache=false&geminiKey=AIzaOK",
+      translateHandler: () => ({
+        status: 200,
+        body: JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ t: ["乾淨成功"] }) }] } }] }),
+      }),
+    });
+    assert.strictEqual(cleanWrites.includes("spotify_lyrics_ai_state_v1"), false, "empty AI state must not write store");
+
+    // Cache retains 20 distinct songs (above old 16 cap) and remains valid 2 days later (< 7-day TTL)
+    const cacheStore = {};
+    for (let i = 0; i < 20; i++) {
+      const track = makeColorLyrics({ language: "en", lines: [makeLine(0, "Track line number " + i)] });
+      const res = await runScript({
+        store: cacheStore,
+        body: track,
+        nowFn: () => baseNow,
+        translateHandler: (req, q) => ({ status: 200, body: defaultGoogleBody(req.provider, q, (l) => "譯:" + l) }),
+      });
+      assert.strictEqual(res.requests.length, 1);
+    }
+    const cacheObj = JSON.parse(cacheStore.spotify_lyrics_cache_v1);
+    assert.strictEqual(Object.keys(cacheObj).length, 20);
+
+    const twoDaysLater = baseNow + 2 * 24 * 60 * 60 * 1000;
+    const replayFirst = await runScript({
+      store: cacheStore,
+      body: makeColorLyrics({ language: "en", lines: [makeLine(0, "Track line number 0")] }),
+      nowFn: () => twoDaysLater,
+    });
+    assert.strictEqual(replayFirst.requests.length, 0, "song 0 must still hit cache after 20 songs and 2 days");
+    const replayLast = await runScript({
+      store: cacheStore,
+      body: makeColorLyrics({ language: "en", lines: [makeLine(0, "Track line number 19")] }),
+      nowFn: () => twoDaysLater,
+    });
+    assert.strictEqual(replayLast.requests.length, 0, "song 19 must still hit cache after 2 days");
   });
 
   console.log(passed + " tests passed");

@@ -16,7 +16,7 @@ hide_ai_dj = switch,true,tag=Hide AI DJ,desc=Blocks the AI DJ entry so it does n
 hide_podcast_recs = switch,false,tag=Hide podcast recommendations,desc=Removes the podcast and video episode suggestions from the Home feed ("Episodes to try" and similar sections). The Podcast chip and the shows you follow are kept
 
 [Rule]
-AND,((DOMAIN-SUFFIX, spotify.com), (PROTOCOL, QUIC)),REJECT
+AND,((PROTOCOL, QUIC), (DOMAIN-SUFFIX, spotify.com), (DOMAIN-KEYWORD, spclient)),REJECT
 
 DOMAIN,aet.spotify.com,REJECT
 
@@ -24,6 +24,7 @@ DOMAIN,aet.spotify.com,REJECT
 ^https:\/\/(?:spclient\.wg|[\w-]+-spclient)\.spotify\.com(?::443)?\/user-customization-service\/v1\/customize header-del if-none-match
 # Since app 9.1.98 the configuration and the account attributes are refreshed through these two endpoints; without the conditional header the server answers 304 and the app keeps its unpatched cache.
 ^https:\/\/(?:spclient\.wg|[\w-]+-spclient)\.spotify\.com(?::443)?\/(?:remote-config-resolver\/v\d+\/configuration|nebula\/v\d+\/configuration\/attributes)(?:\?[^#]*)?$ header-del if-none-match
+^https:\/\/(?:spclient\.wg|[\w-]+-spclient)\.spotify\.com(?::443)?\/gabo-receiver-service reject-200
 ^https:\/\/(?:spclient\.wg|[\w-]+-spclient)\.spotify\.com(?::443)?\/pendragon reject-dict
 # Ad delivery endpoints used by the player core and the Home banner (ads/*, ad-logic/*, ad-on-app-open) and the Premium upsell offers: a failed fetch makes the app skip the ad break.
 ^https:\/\/(?:spclient\.wg|[\w-]+-spclient)\.spotify\.com(?::443)?\/(?:ads\/|ad-logic\/|[^?#]*\/ad-on-app-open|premium-marketing\/upsellOffer) reject
@@ -37,8 +38,6 @@ request if ${url} ~= /^https:\/\/(?:spclient\.wg|[\w-]+-spclient)\.spotify\.com(
 hostname = spclient.wg.spotify.com, *-spclient.spotify.com
 
 [Script]
-http-request ^https:\/\/(?:spclient\.wg|[\w-]+-spclient)\.spotify\.com(?::443)?\/gabo-receiver-service script-path=https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/full/scripts/spot-gabo.js, timeout=10, tag=Spotify gabo
-
 http-response ^https:\/\/(?:spclient\.wg|[\w-]+-spclient)\.spotify\.com(?::443)?\/browsita\/v.\/browse script-path=https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/full/scripts/spot-NoSearchAd.js, requires-body=true, binary-body-mode=true, timeout=10, tag=Spotify search ads
 http-response ^https:\/\/(?:spclient\.wg|[\w-]+-spclient)\.spotify\.com(?::443)?\/casita\/v.\/home\/ script-path=https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/full/scripts/spot-NoHomeAd.js, requires-body=true, binary-body-mode=true, timeout=10, argument=[{hide_podcast_recs}], tag=Spotify home ads
 http-response ^https:\/\/(?:spclient\.wg|[\w-]+-spclient)\.spotify\.com(?::443)?\/scrollsita\/v.\/scroll\/spotify script-path=https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/full/scripts/spot-NoScrollAd.js, requires-body=true, binary-body-mode=true, timeout=10, tag=Spotify scroll ads

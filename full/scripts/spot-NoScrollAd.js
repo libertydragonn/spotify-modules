@@ -99,16 +99,34 @@ function renameField(buf, depth, matches) {
   return null;
 }
 
+const REAL_PREMIUM_STORE_KEY = "spotify_proto_real_premium";
+
+function isRealPremiumCached() {
+  try {
+    if (typeof $persistentStore !== "undefined" && typeof $persistentStore.read === "function") {
+      return $persistentStore.read(REAL_PREMIUM_STORE_KEY) === "1";
+    }
+    if (typeof $prefs !== "undefined" && typeof $prefs.valueForKey === "function") {
+      return $prefs.valueForKey(REAL_PREMIUM_STORE_KEY) === "1";
+    }
+  } catch (e) {}
+  return false;
+}
+
 try {
-  const body = $response.body;
-  const bytes = body instanceof Uint8Array ? body : new Uint8Array(body);
-  const out = renameField(bytes, 0, (f) => f.no === AD_FIELD);
-  if (out) {
-    console.log("Spotify scroll: ad block hidden");
-    $done({ body: out });
-  } else {
-    console.log("Spotify scroll: no ad block found");
+  if (isRealPremiumCached()) {
     $done({});
+  } else {
+    const body = $response.body;
+    const bytes = body instanceof Uint8Array ? body : new Uint8Array(body);
+    const out = renameField(bytes, 0, (f) => f.no === AD_FIELD);
+    if (out) {
+      console.log("Spotify scroll: ad block hidden");
+      $done({ body: out });
+    } else {
+      console.log("Spotify scroll: no ad block found");
+      $done({});
+    }
   }
 } catch (e) {
   console.log(`Spotify scroll: response left unchanged (${e})`);

@@ -6,7 +6,7 @@
 #!arguments-desc=lang: 目標翻譯語言代碼（預設 zh-TW，可改為 zh-CN、en、ja、ko 等）\nmode: 顯示模式，bilingual（預設，雙語內嵌「原文＋譯文」）或 native（原生翻譯選單）\nshowModel: 是否於第一句譯文尾端即時顯示翻譯模型標籤（true 預設開啟 / false 關閉）\ncache: 是否啟用本機翻譯快取（true 預設開啟 / false 關閉並自動清除已儲存的本機翻譯快取）\nuseGemini: 是否啟用 Google Gemini（true 開啟 / false 暫停使用而不需刪除已填的 Key）\ngeminiKey: （選填，留空或保持 none 則不啟用）Google AI Studio API Key，依序使用 gemini-helium → gemini-4-hydrogen → gemini-3.5-flash-lite → gemini-3.1-flash-lite\nuseVercel: 是否啟用 Vercel AI Gateway（true 開啟 / false 暫停使用而不需刪除已填的 Key）\nvercelKey: （選填，留空或保持 none 則不啟用）Vercel AI Gateway API Key（免費用戶綁卡驗證後每月含 $5 免費額度）\nvercelModel: （選填）Vercel AI Gateway 模型名稱（預設 google/gemini-3.5-flash-lite，可改為 openai/gpt-4o-mini 等免費層可用模型）\nuseOpenrouter: 是否啟用 OpenRouter（true 開啟 / false 暫停使用而不需刪除已填的 Key）\nopenrouterKey: （選填，留空或保持 none 則不啟用）OpenRouter API Key，使用 openrouter/free 免費路由\nuseCloudflare: 是否啟用 Cloudflare Workers AI（true 開啟 / false 暫停使用而不需刪除已填的 Key）\ncfAccountId: （選填，留空或保持 none 則不啟用）Cloudflare Account ID（需與 cfToken 同時填寫）\ncfToken: （選填，留空或保持 none 則不啟用）Cloudflare Workers AI API Token\n留空或保持 none 則完全免 Key 使用免費 Google 翻譯；可選順序為 Google Gemini → Vercel AI Gateway → OpenRouter → Cloudflare → Google 翻譯
 
 [Rule]
-AND,((DOMAIN-SUFFIX,spotify.com),(PROTOCOL,QUIC)),REJECT
+AND,((PROTOCOL,QUIC),(DOMAIN-SUFFIX,spotify.com),(DOMAIN-KEYWORD,spclient)),REJECT
 
 [Header Rewrite]
 http-request ^https:\/\/(?:[\w-]+-)?spclient(?:\.wg)?\.spotify\.com(?::443)?\/color-lyrics\/v2\/(?:download\/)?track\/ header-del if-none-match

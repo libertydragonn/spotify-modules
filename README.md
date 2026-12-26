@@ -58,7 +58,7 @@
 > 5. **免費 Google 翻譯保底**：上述 AI 全部失敗、冷卻中、關閉或留空時自動退回（純 Google 模式硬超時預算 `3.2s`；啟用 AI 時模組 `timeout=18s`、總預算 `14.5s`［嚴格低於 Spotify iOS 的 `20s` 硬斷線門檻，確保不卡白畫面］，保留 `2s` 給 Google 翻譯保底；`gemini-helium`／`gemini-4-hydrogen` 等重型模型單次上限 `4s`，一旦超時立即寫入 5 分鐘冷卻並跳轉高速 `gemini-3.5-flash-lite`；其餘模型與 Vercel／OpenRouter／Cloudflare 單次上限 `5s`，每個下一級服務商各硬保留 `2.5s`［4 層同時啟用時自動調整為每層 `2.0s`］）。
 >
 > - **設定方式**：
->   - **Shadowrocket / Surge（推薦，更新模組不會遺失 Key）**：打開 `配置` → `模組` → 點擊 `Spotify 歌詞翻譯（Google / AI）` → **`編輯參數`**，在 `geminiKey`、`vercelKey`、`openrouterKey`、`cfAccountId`、`cfToken` 欄位將預設的 `none` **直接取代為純金鑰**（**不要**加 `{{{ }}}`、不要加引號、不要有前後空白；不用的欄位保持 `none` 或留空），並保持 `[Script]` 裡原本的 `{{{...}}}` 原樣不動，軟體執行時會自動代入（儲存於本地 `.meta`）。因 `.module` 模組格式僅支援文字參數列（無原生開關元件），想暫停某個服務商時只需將對應的 `useGemini` / `useVercel` / `useOpenrouter` / `useCloudflare` 改為 `false` 即可保留原本的金鑰。預設 `showModel=true` 會於每首歌**第一句譯文尾端**即時加上模型標籤（如 `〔Gemini Helium〕`、`〔Gemini 4 Hydrogen〕`、`〔Gemini 3.5 Flash-Lite〕`、`〔Gemini 3.1 Flash-Lite〕`、`〔Vercel Gemini 3.5 Lite〕`、`〔OpenRouter〕`、`〔Cloudflare Llama 3.3〕`、`〔Google 翻譯〕`），想隱藏可改為 `false`。預設 `cache=true` 會在本機保留 24 小時翻譯快取；若改為 `false`，除了完全不讀寫腳本翻譯快取（AI 與 Google 皆不使用），也會在下次觸發時**自動清空已儲存的 `spotify_lyrics_cache_v1`**（註：已在 Spotify 畫面開過的歌仍需到 Spotify `設定 → 儲存空間 → 清除快取` 才會重抓）。更新模組或修改參數後，請在模組上點**`更新`**，並重新點選目前設定的**`使用配置`**（或重開 VPN 隧道）確保最新 MITM 主機與參數生效。
+>   - **Shadowrocket / Surge（推薦，更新模組不會遺失 Key）**：打開 `配置` → `模組` → 點擊 `Spotify 歌詞翻譯（Google / AI）` → **`編輯參數`**，在 `geminiKey`、`vercelKey`、`openrouterKey`、`cfAccountId`、`cfToken` 欄位將預設的 `none` **直接取代為純金鑰**（**不要**加 `{{{ }}}`、不要加引號、不要有前後空白；不用的欄位保持 `none` 或留空），並保持 `[Script]` 裡原本的 `{{{...}}}` 原樣不動，軟體執行時會自動代入（儲存於本地 `.meta`）。因 `.module` 模組格式僅支援文字參數列（無原生開關元件），想暫停某個服務商時只需將對應的 `useGemini` / `useVercel` / `useOpenrouter` / `useCloudflare` 改為 `false` 即可保留原本的金鑰。預設 `showModel=true` 會於每首歌**第一句譯文尾端**即時加上模型標籤（如 `〔Gemini Helium〕`、`〔Gemini 4 Hydrogen〕`、`〔Gemini 3.5 Flash-Lite〕`、`〔Gemini 3.1 Flash-Lite〕`、`〔Vercel Gemini 3.5 Lite〕`、`〔OpenRouter〕`、`〔Cloudflare Llama 3.3〕`、`〔Google 翻譯〕`），想隱藏可改為 `false`。預設 `cache=true` 會在本機保留 7 天翻譯快取；若改為 `false`，除了完全不讀寫腳本翻譯快取（AI 與 Google 皆不使用），也會在下次觸發時**自動清空已儲存的 `spotify_lyrics_cache_v1`**（註：已在 Spotify 畫面開過的歌仍需到 Spotify `設定 → 儲存空間 → 清除快取` 才會重抓）。更新模組或修改參數後，請在模組上點**`更新`**，並重新點選目前設定的**`使用配置`**（或重開 VPN 隧道）確保最新 MITM 主機與參數生效。
 >   - **手動編輯 `[Script]` 純文本（不推薦，更新模組會覆蓋）**：必須將整個 `{{{...}}}` **連同三個大括號一起替換成純金鑰**（並保留外層雙引號）。若誤包 `{{{ }}}`，腳本會將其判定為未填寫的佔位符而直接忽略：
 >     - ✅ 正確：`argument="lang=zh-TW&mode=bilingual&showModel=true&cache=true&useGemini=true&geminiKey=AIzaSy你的Key&useVercel=true&vercelKey=vck_你的Key&vercelModel=google/gemini-3.5-flash-lite&useOpenrouter=true&openrouterKey=sk-or-v1-你的Key&useCloudflare=true&cfAccountId=none&cfToken=none"`
 >     - ❌ 錯誤：`argument="lang=zh-TW&mode=bilingual&showModel=true&cache=true&useGemini=true&geminiKey={{{AIzaSy你的Key}}}&..."`
@@ -75,7 +75,7 @@
 > **顯示模式（`mode`）與相容性**：
 > - **`mode=bilingual`（預設，推薦）**：直接在每句歌詞與預覽行（`preview_lines` / field 17）下方內嵌譯文（`原文\n繁體中文`），同步將 `SYLLABLE_SYNCED` 降回 `LINE_SYNCED` 以保持整行高亮；**免點選原生翻譯選單，日語／韓語／英語等沒有官方翻譯按鈕的歌也能直接顯示繁體中文**（已確認 Spotify iOS 9.2.x 原生選單會忽略 `zh-Hant` 譯文）。即使 `translation_languages`（field 19）標示官方有提供翻譯，雙語模式也不會跳過：若回應內已有官方 `alternatives`（field 9）的繁中則直接內嵌，若僅有官方簡中則轉成繁中（`zh-CN → zh-TW`）以優先保留官方語意且不浪費 AI 配額；若無預載內容才進入 AI / Google 翻譯。
 > - **`mode=native`（可選）**：將標準 BCP-47 語言代碼（例如 `zh-Hant`、`zh-Hans`）寫入 `alternatives`（field 9）與 `translation_languages`（field 19），保留原句外觀供原生翻譯選單切換。
-> - `lyrics` 涵蓋 `/color-lyrics/v2/track/` 與離線下載 `/color-lyrics/v2/download/track/`，**可與 `full` 或 `lite` 同時啟用（或單獨使用）**。腳本採用純 body 回傳（不改寫 HTTP/2 回應標頭），並強化翻譯品質與首次載入速度：優先使用 `android-at` POST 單次全曲送譯保留上下文（其餘 GET 端點精簡並行分批）、依 Spotify 標示語言傳送明確 `sl=`（日韓曲純拉丁批次自動改 `sl=auto`）、多句分行重建與 70% 對齊覆蓋率檢查、略過純擬聲吟唱（`Ooh`、`La la la` 等）與清理多餘換行／引號／重複譯文、記住可用端點與冷卻機制、冷啟動 450ms 錯峰競速、內容雜湊本機翻譯快取（最多 16 首、24 小時，不含歌曲 ID 或憑證）。僅以不帶 Cookie 的請求傳送去重後的純歌詞文字，**不會**轉送 Spotify 請求標頭、Cookie、Authorization Token 或歌曲 ID。
+> - `lyrics` 涵蓋 `/color-lyrics/v2/track/` 與離線下載 `/color-lyrics/v2/download/track/`，**可與 `full` 或 `lite` 同時啟用（或單獨使用）**。腳本採用純 body 回傳（不改寫 HTTP/2 回應標頭），並強化翻譯品質與首次載入速度：優先使用 `android-at` POST 單次全曲送譯保留上下文（其餘 GET 端點精簡並行分批）、依 Spotify 標示語言傳送明確 `sl=`（日韓曲純拉丁批次自動改 `sl=auto`）、多句分行重建與 70% 對齊覆蓋率檢查、略過純擬聲吟唱（`Ooh`、`La la la` 等）與清理多餘換行／引號／重複譯文、記住可用端點與冷卻機制、冷啟動 450ms 錯峰競速、內容雜湊本機翻譯快取（最多 48 首、7 天，不含歌曲 ID 或憑證）。僅以不帶 Cookie 的請求傳送去重後的純歌詞文字，**不會**轉送 Spotify 請求標頭、Cookie、Authorization Token 或歌曲 ID。
 
 | 用戶端 | 連結 |
 | :--- | :--- |
@@ -83,6 +83,16 @@
 | Loon (`.lpx`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/spotify-lyrics.lpx` |
 | Quantumult X (`.conf`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/spotify-lyrics.conf` |
 | Stash (`.stoverride`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/spotify-lyrics.stoverride` |
+
+## 省電與效能最佳化建議
+
+若開啟模組後覺得手機發熱或耗電明顯，建議依序檢查以下設定：
+
+1. **正版 Spotify Premium 請停用 `full` / `lite`，只保留 `lyrics`**：真實 Premium 帳號不需要去廣告或解鎖模組，停用可省下多餘的腳本與 protobuf 解析開銷（本倉庫亦已將 `full` 的 `/gabo-receiver-service` 改為零 JS 的原生 `reject-200` 並移除 `alt-svc: h3` 標頭，且在 `spot-NoScrollAd.js` 偵測到真實 Premium 時直接跳過解析）。
+2. **Shadowrocket 全域路由改為「配置（規則分流）」**：切勿長期開著「代理（全域代理）」，否則 Apple iCloud（如 `metrics.icloud.com`、`gateway.icloud.com`）、Spotify 音訊 CDN 與系統連線會全數擠進代理隧道，遇到逾時重試時會讓 CPU 與無線模組無法休眠；規則分流能讓國內／Apple 系統／音訊流量直連，只代理需要的域名。
+3. **節點協定關閉 Mux / XHTTP**：若使用自建 VLESS，建議優先採用 **VLESS + Reality（TCP / Vision，不開 Mux）** 或 **WireGuard**（如 Proton VPN 匯出的 WireGuard 設定檔），比 **XHTTP + HTTP/2 Mux** 更省電且不容易出現大量連線斷開重試。
+4. **保持 `cache=true`（預設）**：本機快取可保存最多 **48 首／7 天**的翻譯結果，重複聽歌直接命中本機快取，省去網路喚醒與 API 請求；同時腳本也會跳過重複的本機狀態磁碟寫入。
+5. **排錯結束後關閉 PacketTunnel 除錯日誌**：連續寫入詳細連線日誌會明顯增加閃存 I/O 與耗電，僅在排查問題時暫時開啟。
 
 ## 已執行的安全性強化
 
@@ -92,13 +102,13 @@
    - `lite/scripts/spotify-proto.js` 以零依賴、可讀的 wire-format protobuf 實作取代原本內嵌的 63 KB 壓縮 `protobuf.js`，並移除 `$notification.post` URL 洩漏與當機問題。
    - `lyrics/scripts/spotify-lyrics.js` 以零依賴實作取代原本內嵌的 `protobuf-ts`、`md5` 與 `Env.min.js`，移除百度翻譯 API，改以無 Cookie 的選填 BYOK AI 翻譯鏈（Google Gemini `gemini-helium` → `gemini-4-hydrogen` → `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite` → Vercel AI Gateway `google/gemini-3.5-flash-lite` → OpenRouter `openrouter/free` → Cloudflare Workers AI `@cf/meta/llama-3.3-70b-instruct-fp8-fast`，附獨立開關 `useGemini` / `useVercel` / `useOpenrouter` / `useCloudflare`）與 4 端點 Google 翻譯自動備援（`android-at` POST 單次全曲優先 → `ios-it` → `dict-chrome-ex` 逐行重複 `&q=` → `gtx`；API 金鑰僅透過 HTTP 標頭傳送且不寫入 URL／日誌／快取；支援 `showModel` 即時模型標籤、每日配額 429 長冷卻、明確 `sl=`、官方 `alternatives` 優先重用與簡轉繁、擬聲詞過濾、多句對齊重建與覆蓋率檢查、並行分批、端點記憶與冷卻、冷啟動錯峰競速、AI／MT 獨立命名空間快取與硬超時預算；支援 `mode=bilingual` 雙語內嵌含 `preview_lines` 與 `mode=native` BCP-47 field 9 + field 19；純 body `$done` 回傳不改寫 HTTP/2 回應標頭），且不將 Spotify 憑證或錯誤 URL 洩漏至通知。
 3. **保護正版 Premium 與新版歌詞翻譯**：
-   - `full` 與 `lite` 偵測到 `type=premium` 且 `catalogue=premium` 時會自動放行原始回應；`full` 並以本機布林旗標跳過後續 `remote-config-resolver` 覆寫，同時在免費帳號上保留伺服器下發的 `lyrics`／`translation` 新版旗標，並停止對免費帳號偽造 `lyrics-offline` / `ios-feature-lyrics.lyrics_offline_enabled`（避免觸發無權限的離線歌詞下載 403）。
+   - `full` 與 `lite` 偵測到 `type=premium` 且 `catalogue=premium` 時會自動放行原始回應；`full` 並以本機布林旗標跳過後續 `remote-config-resolver` 覆寫與 `spot-NoScrollAd.js` 解析，同時在免費帳號上保留伺服器下發的 `lyrics`／`translation` 新版旗標，並停止對免費帳號偽造 `lyrics-offline` / `ios-feature-lyrics.lyrics_offline_enabled`（避免觸發無權限的離線歌詞下載 403）。
 4. **收緊 MITM 與 URL 正則**：
-   - `full` / `lite` 的 MITM 主機收緊為 `spclient.wg.spotify.com, *-spclient.spotify.com`；`lyrics` 涵蓋 `spclient.spotify.com, spclient.wg.spotify.com, *-spclient.spotify.com, *-spclient.wg.spotify.com` 與 `/color-lyrics/v2/(download/)track/`，並於獨立模組內阻斷 Spotify QUIC 與移除 `If-None-Match` 避免 304 快取略過翻譯。
+   - `full` / `lite` 的 MITM 主機收緊為 `spclient.wg.spotify.com, *-spclient.spotify.com`；`lyrics` 涵蓋 `spclient.spotify.com, spclient.wg.spotify.com, *-spclient.spotify.com, *-spclient.wg.spotify.com` 與 `/color-lyrics/v2/(download/)track/`，並將阻斷 QUIC 規則精準限縮為僅匹配 `spclient`（`PROTOCOL,QUIC` 短路前置）與移除 `If-None-Match` 避免 304 快取略過翻譯。
    - 所有 URL 正則皆嚴格錨定 Spotify `spclient` 主機。
    - `full/spotify-vip.lpx` 中的 AI DJ 條件重寫亦已錨定至 Spotify 主機。
 5. **修正參數與輔助腳本**：
-   - `full/spotify-vip.module` 補齊 `#!arguments=hide_podcast_recs:false`、`max-size=0` 並移除 `header-del if-none-match` 多餘單引號；`full/scripts/spot-NoHomeAd.js` 同時安全支援 Loon 物件與 Surge/Shadowrocket 字串 `$argument`。
+   - `full/spotify-vip.module` 補齊 `#!arguments=hide_podcast_recs:false`、將 `/gabo-receiver-service` 改為零 JS 原生 `reject-200`（`spot-gabo.js` 亦移除 `alt-svc: h3` 標頭）、將回應腳本緩衝上限收緊為 `max-size=2097152`（2 MB，同步套用於 `lite/spotify.module`）並移除 `header-del if-none-match` 多餘單引號；`full/scripts/spot-NoHomeAd.js` 同時安全支援 Loon 物件與 Surge/Shadowrocket 字串 `$argument`。
    - `lite/scripts/spotify-json.js` 僅在 Spotify 主機移除 `:443` 並僅替換查詢參數 `platform=iphone`；`lite/scripts/spotify-qx-header.js` 改為複製 headers 並以不分大小寫刪除 `If-None-Match`。
    - `lyrics/scripts/spotify-lyrics.js` 對 `lang` 與 `mode` 參數做白名單驗證（支援 `zh-Hant-TW` 等多子標籤並於非法或未替換佔位符時自動回退預設值 `zh-TW` / `bilingual`），區分繁簡體字體（`zh-Hans` 不會阻擋 `zh-TW` 翻譯），保留既有的目標語言／字體官方翻譯，支援 RTL 語言旗標，並在翻譯結果與原文相同、超時或全部端點失敗時安全放行。
 
