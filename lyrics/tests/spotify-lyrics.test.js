@@ -1250,6 +1250,9 @@ async function runTests() {
       "라라라",
       "아아아",
       "음음",
+      "オーオー",
+      "ラーラー",
+      "랄라랄라",
     ];
     const kept = [
       "啊，我懂了",
@@ -1257,8 +1260,24 @@ async function runTests() {
       "ラブレター",
       "ラ",
       "ーーー",
+      "いい",
+      "ふわふわ",
+      "ひらひら",
+      "ゆらゆら",
+      "はらはら",
+      "ほらほら",
+      "うろうろ",
+      "ほろほろ",
+      "いえいえ",
+      "われわれ",
+      "ふれふれ",
+      "ありあり",
       "나는 너를",
       "나",
+      "하나하나",
+      "하나 하나",
+      "바바",
+      "와와",
       "아이 아이",
       "Yeah baby",
       "La",
@@ -3178,6 +3197,26 @@ async function runTests() {
       "Vercel song\nNano5 譯文  〔Vercel GPT-5 Nano〕",
     );
 
+    // openai/gpt-5.4-nano uses reasoning_effort: "none" (not "minimal") and 〔Vercel GPT-5.4 Nano〕
+    const r54Nano = await runScript({
+      store: {},
+      body: song,
+      argument: { showModel: "true", vercelKey: secret, vercelModel: "openai/gpt-5.4-nano" },
+      translateHandler: (req) => {
+        const bodyObj = JSON.parse(req.body);
+        assert.strictEqual(bodyObj.model, "openai/gpt-5.4-nano");
+        assert.strictEqual(bodyObj.reasoning_effort, "none");
+        return {
+          status: 200,
+          body: JSON.stringify({ choices: [{ message: { content: '{"t":["Nano54 譯文"]}' } }] }),
+        };
+      },
+    });
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(r54Nano.result.body)).lines[0].words,
+      "Vercel song\nNano54 譯文  〔Vercel GPT-5.4 Nano〕",
+    );
+
     // google/gemini-4-* uses reasoning_effort: "low" (and emits high-cost warning)
     const rG4 = await runScript({
       store: {},
@@ -5050,7 +5089,128 @@ async function runTests() {
     }
   });
 
-  await test("latency history lowers downstream reserve only after 3 successful samples, never exceeds the static base, and logs the adjustment", async () => {
+  await test("malformed braced JSON, Grok refusal/reasoning-only are no-cooldown; official DeepSeek uses 15s cap", async () => {
+    const song = makeColorLyrics({
+      language: "en",
+      lines: [makeLine(0, "Line one"), makeLine(10, "Line two")],
+    });
+    const vercelArg = {
+      showModel: "true",
+      strictModel: "true",
+      cache: "false",
+      vercelKey: "vck_BRACED",
+      vercelModel: "deepseek/deepseek-v4.1-flash-1214",
+    };
+
+    // Malformed JSON containing braces must NOT throw bare SyntaxError or cool down the provider.
+    for (const bad of ['{"t":["bad",}', "prefix {broken} suffix"]) {
+      const store = {};
+      const rBad = await runScript({
+        loon: true,
+        store,
+        body: song,
+        argument: vercelArg,
+        translateHandler: () => ({
+          status: 200,
+          body: JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: bad } }] }),
+        }),
+      });
+      assert.deepStrictEqual({ ...rBad.result }, {}, bad);
+      assert.strictEqual(rBad.notifications.length, 1, bad);
+      assert.ok(rBad.notifications[0].includes("invalid AI JSON"), rBad.notifications[0]);
+      assert.strictEqual(store.spotify_lyrics_ai_state_v1, undefined, bad + " must not cool down provider");
+    }
+
+    // Prose with non-JSON braces before a valid JSON array falls through and parses cleanly.
+    const rFallthrough = await runScript({
+      loon: true,
+      store: {},
+      body: song,
+      argument: vercelArg,
+      translateHandler: () => ({
+        status: 200,
+        body: JSON.stringify({
+          choices: [{ finish_reason: "stop", message: { content: 'note {ignored} ["譯文一", "譯文二"]' } }],
+        }),
+      }),
+    });
+    assert.deepStrictEqual(
+      decodeColorLyrics(Buffer.from(rFallthrough.result.body)).lines.map((l) => l.words),
+      ["Line one\n譯文一  〔Vercel DeepSeek V4.1 Flash〕", "Line two\n譯文二"],
+    );
+
+    // Grok Responses API refusal and reasoning-only replies are no-cooldown control errors.
+    const grokArg = {
+      showModel: "true",
+      strictModel: "true",
+      cache: "false",
+      grokKey: "xai-PARSE",
+      grokModel: "grok-4.3",
+    };
+    const grokCases = [
+      {
+        name: "grok refusal",
+        body: {
+          output: [
+            {
+              type: "message",
+              role: "assistant",
+              content: [{ type: "refusal", refusal: "Cannot translate explicit content" }],
+            },
+          ],
+        },
+        expect: "AI refusal: Cannot translate explicit content",
+      },
+      {
+        name: "grok reasoning only",
+        body: { output: [{ type: "reasoning", summary: [] }] },
+        expect: "empty grok content (reasoning only)",
+      },
+    ];
+    for (const c of grokCases) {
+      const store = {};
+      const rG = await runScript({
+        loon: true,
+        store,
+        body: song,
+        argument: grokArg,
+        translateHandler: () => ({ status: 200, body: JSON.stringify(c.body) }),
+      });
+      assert.deepStrictEqual({ ...rG.result }, {}, c.name);
+      assert.strictEqual(rG.notifications.length, 1, c.name);
+      assert.ok(rG.notifications[0].includes(c.expect), c.name + ": " + rG.notifications[0]);
+      assert.strictEqual(store.spotify_lyrics_ai_state_v1, undefined, c.name + " must not cool down Grok");
+    }
+
+    // Official DeepSeek uses 15s cap in explicit/strict mode and is bounded by 12.5s in auto mode.
+    let explicitTimeout = 0;
+    await runScript({
+      loon: true,
+      store: {},
+      body: song,
+      argument: { strictModel: "true", cache: "false", deepseekKey: "sk-ds-TMO", deepseekModel: "deepseek-flash" },
+      translateHandler: (req) => {
+        explicitTimeout = req.timeout;
+        return { status: 200, body: JSON.stringify({ choices: [{ message: { content: '{"t":["一","二"]}' } }] }) };
+      },
+    });
+    assert.ok(explicitTimeout >= 14900 && explicitTimeout <= 15000, "expected ~15000ms, got " + explicitTimeout);
+
+    let autoTimeout = 0;
+    await runScript({
+      loon: true,
+      store: {},
+      body: song,
+      argument: { cache: "false", deepseekKey: "sk-ds-TMO" },
+      translateHandler: (req) => {
+        autoTimeout = req.timeout;
+        return { status: 200, body: JSON.stringify({ choices: [{ message: { content: '{"t":["一","二"]}' } }] }) };
+      },
+    });
+    assert.ok(autoTimeout >= 12400 && autoTimeout <= 12500, "expected ~12500ms, got " + autoTimeout);
+  });
+
+  await test("latency history lowers downstream reserve conservatively (max x1.2, 0.6x floor, TTL, timeout clear, resetAi, write-skip, dedup, bounds)", async () => {
     const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "Dynamic budget")] });
     let now = 1_700_000_000_000;
     const store = {};
@@ -5062,7 +5222,7 @@ async function runTests() {
       grokKey: "xai-LAT",
       grokModel: "grok-4.3",
     };
-    // Three successful 4s Grok attempts populate the latency history.
+    // Three successful 4s Grok attempts populate the latency history (250ms bucketed + updatedAt).
     for (let i = 0; i < 3; i++) {
       const r = await runScript({
         loon: true,
@@ -5081,6 +5241,7 @@ async function runTests() {
     const latency = JSON.parse(store.spotify_lyrics_ai_latency_v1);
     assert.strictEqual(latency.schema, 1);
     assert.deepStrictEqual(latency.providers["grok:grok-4.3"].samples, [4000, 4000, 4000]);
+    assert.strictEqual(latency.providers["grok:grok-4.3"].updatedAt, now);
 
     const vercelGrokArg = {
       showModel: "true",
@@ -5092,7 +5253,7 @@ async function runTests() {
       grokKey: "xai-LAT",
       grokModel: "grok-4.3",
     };
-    // Optimistic observed Grok latency (4s * 1.2 = 4800ms) lowers the special 7000ms reserve to 4800ms,
+    // Optimistic observed Grok latency (max 4s * 1.2 = 4800ms) lowers the special 7000ms reserve to 4800ms,
     // giving Vercel 17s - 4800ms = ~12.2s instead of ~10s.
     const r = await runScript({
       loon: true,
@@ -5117,7 +5278,7 @@ async function runTests() {
     assert.ok(
       r.logs.some((l) =>
         l.includes(
-          "dynamic tier reserve: grok:grok-4.3=4800ms (base 7000ms, p90 4000ms x1.2, samples 3)",
+          "dynamic tier reserve: grok:grok-4.3=4800ms (base 7000ms, max 4000ms x1.2, samples 3)",
         ),
       ),
       r.logs.join("\n"),
@@ -5127,11 +5288,41 @@ async function runTests() {
       "Dynamic budget\n動態預留後Grok  〔Grok 4.3〕",
     );
 
+    // 0.6x floor: [1000, 1000, 1000] clamps Grok reserve at 7000 * 0.6 = 4200ms (~12800ms for Vercel).
+    const floorStore = {
+      spotify_lyrics_ai_latency_v1: JSON.stringify({
+        schema: 1,
+        providers: { "grok:grok-4.3": { samples: [1000, 1000, 1000], updatedAt: now } },
+      }),
+    };
+    const rFloor = await runScript({
+      loon: true,
+      store: floorStore,
+      body: song,
+      nowFn: () => now,
+      argument: vercelGrokArg,
+      translateHandler: (req) => {
+        if (req.provider === "vercel") {
+          assert.ok(
+            req.timeout >= 12750 && req.timeout <= 12800,
+            "expected ~12800ms with 0.6x floor reserve, got " + req.timeout,
+          );
+          return { status: 402, body: JSON.stringify({ error: { message: "credits exhausted" } }) };
+        }
+        now += 1000;
+        return grokResponse('{"t":["下限Grok"]}');
+      },
+    });
+    assert.ok(
+      rFloor.logs.some((l) => l.includes("grok:grok-4.3=4200ms (base 7000ms, max 1000ms x1.2, samples 3)")),
+      rFloor.logs.join("\n"),
+    );
+
     // Fewer than 3 samples: keep the static 7000ms Grok reserve (~10s for Vercel).
     const fewStore = {
       spotify_lyrics_ai_latency_v1: JSON.stringify({
         schema: 1,
-        providers: { "grok:grok-4.3": { samples: [4000, 4000] } },
+        providers: { "grok:grok-4.3": { samples: [4000, 4000], updatedAt: now } },
       }),
     };
     const rFew = await runScript({
@@ -5159,7 +5350,7 @@ async function runTests() {
     const slowStore = {
       spotify_lyrics_ai_latency_v1: JSON.stringify({
         schema: 1,
-        providers: { "grok:grok-4.3": { samples: [12000, 12000, 12000] } },
+        providers: { "grok:grok-4.3": { samples: [12000, 12000, 12000], updatedAt: now } },
       }),
     };
     const rSlow = await runScript({
@@ -5182,6 +5373,280 @@ async function runTests() {
     });
     assert.deepStrictEqual(rSlow.requests.map((x) => x.provider), ["vercel", "grok"]);
     assert.ok(!rSlow.logs.some((l) => l.includes("dynamic tier reserve")), rSlow.logs.join("\n"));
+
+    // Timeout starvation recovery: timing out clears optimistic latency history so next attempt uses static 7000ms.
+    const tmoStore = {
+      spotify_lyrics_ai_latency_v1: JSON.stringify({
+        schema: 1,
+        providers: { "grok:grok-4.3": { samples: [3000, 3000, 3000], updatedAt: now } },
+      }),
+    };
+    const rTmo = await runScript({
+      loon: true,
+      store: tmoStore,
+      body: song,
+      nowFn: () => now,
+      argument: grokArg,
+      translateHandler: () => new Error("request timeout"),
+    });
+    assert.ok(
+      rTmo.logs.some((l) =>
+        l.includes("cleared latency history for grok:grok-4.3 after timeout (reverted to static reserve)"),
+      ),
+      rTmo.logs.join("\n"),
+    );
+    assert.strictEqual(tmoStore.spotify_lyrics_ai_latency_v1, "");
+
+    // 48h TTL expiry: stale samples are ignored and fall back to the static 7000ms reserve.
+    const expiredStore = {
+      spotify_lyrics_ai_latency_v1: JSON.stringify({
+        schema: 1,
+        providers: {
+          "grok:grok-4.3": { samples: [3000, 3000, 3000], updatedAt: now - 49 * 60 * 60 * 1000 },
+        },
+      }),
+    };
+    const rExpired = await runScript({
+      loon: true,
+      store: expiredStore,
+      body: song,
+      nowFn: () => now,
+      argument: vercelGrokArg,
+      translateHandler: (req) => {
+        if (req.provider === "vercel") {
+          assert.ok(req.timeout >= 9900 && req.timeout <= 10000, "expired TTL must use static 7000ms reserve");
+          return { status: 402, body: JSON.stringify({ error: { message: "credits exhausted" } }) };
+        }
+        now += 4000;
+        return grokResponse('{"t":["過期樣本退回靜態"]}');
+      },
+    });
+    assert.ok(!rExpired.logs.some((l) => l.includes("dynamic tier reserve")), rExpired.logs.join("\n"));
+
+    // resetAi=true clears BOTH spotify_lyrics_ai_state_v1 and spotify_lyrics_ai_latency_v1.
+    const resetStore = {
+      spotify_lyrics_ai_state_v1: JSON.stringify({ cooldowns: { "grok:grok-4.3": now + 60000 }, ver: SCRIPT_VERSION, cfg: "" }),
+      spotify_lyrics_ai_latency_v1: JSON.stringify({
+        schema: 1,
+        providers: { "grok:grok-4.3": { samples: [3000, 3000, 3000], updatedAt: now } },
+      }),
+    };
+    const rReset = await runScript({
+      loon: true,
+      store: resetStore,
+      body: song,
+      nowFn: () => now,
+      argument: Object.assign({}, vercelGrokArg, { resetAi: "clear-both" }),
+      translateHandler: (req) => {
+        if (req.provider === "vercel") {
+          assert.ok(req.timeout >= 9900 && req.timeout <= 10000, "resetAi must clear latency history");
+          return { status: 402, body: JSON.stringify({ error: { message: "credits exhausted" } }) };
+        }
+        now += 4000;
+        return grokResponse('{"t":["重置成功"]}');
+      },
+    });
+    const resetState = JSON.parse(resetStore.spotify_lyrics_ai_state_v1);
+    assert.strictEqual(resetState.cooldowns["grok:grok-4.3"], undefined, "resetAi must clear old Grok cooldown");
+    assert.ok(resetState.cooldowns["vercel:deepseek/deepseek-v4.1-flash-1214"] > now, "new Vercel 402 is recorded");
+    assert.deepStrictEqual(
+      JSON.parse(resetStore.spotify_lyrics_ai_latency_v1).providers["grok:grok-4.3"].samples,
+      [4000],
+      "resetAi must clear old [3000,3000,3000] samples before recording the new 4000ms run",
+    );
+    assert.ok(rReset.logs.some((l) => l.includes("resetAi one-shot cleared AI cooldown state and latency history")));
+
+    // Stable 5-sample window skips redundant writes when quantized bucket matches within 6h.
+    const stableWrites = [];
+    const stableRaw = {
+      spotify_lyrics_ai_latency_v1: JSON.stringify({
+        schema: 1,
+        providers: { "grok:grok-4.3": { samples: [4000, 4000, 4000, 4000, 4000], updatedAt: now } },
+      }),
+    };
+    const stableStore = new Proxy(stableRaw, {
+      set(target, prop, value) {
+        stableWrites.push(String(prop));
+        target[prop] = String(value);
+        return true;
+      },
+    });
+    await runScript({
+      loon: true,
+      store: stableStore,
+      body: song,
+      nowFn: () => now,
+      argument: grokArg,
+      translateHandler: () => {
+        now += 4050; // rounds to 4000ms bucket
+        return grokResponse('{"t":["穩定不寫入"]}');
+      },
+    });
+    assert.strictEqual(
+      stableWrites.includes("spotify_lyrics_ai_latency_v1"),
+      false,
+      "same-bucket 5-sample window within 6h must skip store write",
+    );
+
+    // Unchanged output (1-2 lines echoed verbatim) must NOT record latency.
+    const unchangedStore = {};
+    await runScript({
+      loon: true,
+      store: unchangedStore,
+      body: song,
+      nowFn: () => now,
+      argument: grokArg,
+      translateHandler: () => {
+        now += 3500;
+        return grokResponse('{"t":["Dynamic budget"]}');
+      },
+    });
+    assert.strictEqual(unchangedStore.spotify_lyrics_ai_latency_v1, undefined, "unchanged output must not record latency");
+
+    // Multi-model primary tier logs "dynamic tier reserve" once instead of once per model retry.
+    const dedupStore = {
+      spotify_lyrics_ai_latency_v1: JSON.stringify({
+        schema: 1,
+        providers: { "grok:grok-4.3": { samples: [4000, 4000, 4000], updatedAt: now } },
+      }),
+    };
+    const rDedup = await runScript({
+      loon: true,
+      store: dedupStore,
+      body: song,
+      nowFn: () => now,
+      argument: {
+        strictModel: "true",
+        cache: "false",
+        aiOrder: "vercel,grok",
+        vercelKey: "vck_DEDUP",
+        grokKey: "xai-DEDUP",
+        grokModel: "grok-4.3",
+      },
+      translateHandler: (req) => {
+        if (req.provider === "vercel") return { status: 403, body: JSON.stringify({ error: { message: "forbidden" } }) };
+        now += 4000;
+        return grokResponse('{"t":["去重日誌"]}');
+      },
+    });
+    const dynLogs = rDedup.logs.filter((l) => l.includes("dynamic tier reserve:"));
+    assert.strictEqual(dynLogs.length, 1, "expected 1 dynamic tier reserve log, got:\n" + rDedup.logs.join("\n"));
+
+    // Tier budget reserved diagnostic includes plan: <type>=<ms>ms.
+    let planNow = 1_700_000_000_000;
+    const rPlan = await runScript({
+      loon: true,
+      store: {},
+      body: song,
+      nowFn: () => planNow,
+      argument: {
+        strictModel: "true",
+        cache: "false",
+        aiOrder: "deepseek,vercel,grok",
+        deepseekKey: "sk-ds-PLAN",
+        vercelKey: "vck_PLAN",
+        vercelModel: "deepseek/deepseek-v4.1-flash-1214",
+        grokKey: "xai-PLAN",
+        grokModel: "grok-4.3",
+      },
+      translateHandler: (req) => {
+        if (req.provider === "deepseek") {
+          planNow += 9500;
+          return { status: 402, body: JSON.stringify({ error: { message: "insufficient balance" } }) };
+        }
+        assert.strictEqual(req.provider, "grok");
+        return grokResponse('{"t":["預算保留測試"]}');
+      },
+    });
+    assert.ok(
+      rPlan.logs.some((l) => l.includes("tier budget reserved (need ") && l.includes("plan: grok=7000ms)")),
+      rPlan.logs.join("\n"),
+    );
+
+    // Corrupt JSON, wrong schema, sub-1ms sample sanitization, >5 window trim, and >24 LRU eviction.
+    const corruptStore = { spotify_lyrics_ai_latency_v1: "{not valid json" };
+    await runScript({
+      loon: true,
+      store: corruptStore,
+      body: song,
+      nowFn: () => now,
+      argument: grokArg,
+      translateHandler: () => {
+        now += 2000;
+        return grokResponse('{"t":["重建統計"]}');
+      },
+    });
+    assert.deepStrictEqual(JSON.parse(corruptStore.spotify_lyrics_ai_latency_v1).providers["grok:grok-4.3"].samples, [2000]);
+
+    const manyProviders = {};
+    for (let i = 0; i < 24; i++) {
+      manyProviders["old:model-" + i] = { samples: [i === 0 ? 0.2 : 2500, 2500, 2500, 2500, 2500, 3000], updatedAt: now };
+    }
+    const lruStore = {
+      spotify_lyrics_ai_latency_v1: JSON.stringify({ schema: 1, providers: manyProviders }),
+    };
+    await runScript({
+      loon: true,
+      store: lruStore,
+      body: song,
+      nowFn: () => now,
+      argument: grokArg,
+      translateHandler: () => {
+        now += 2250;
+        return grokResponse('{"t":["LRU測試"]}');
+      },
+    });
+    const lruSaved = JSON.parse(lruStore.spotify_lyrics_ai_latency_v1);
+    const lruKeys = Object.keys(lruSaved.providers);
+    assert.strictEqual(lruKeys.length, 24);
+    assert.strictEqual(lruSaved.providers["old:model-0"], undefined, "oldest LRU entry should be evicted");
+    assert.strictEqual(lruSaved.providers["old:model-1"].samples.length, 5, "sample window must trim to 5");
+    assert.ok(lruSaved.providers["old:model-1"].samples.every((s) => s >= 1), "samples must stay >= 1");
+    assert.deepStrictEqual(lruSaved.providers["grok:grok-4.3"].samples, [2250]);
+
+    // Wrong schema is ignored cleanly.
+    const wrongSchemaStore = {
+      spotify_lyrics_ai_latency_v1: JSON.stringify({
+        schema: 99,
+        providers: { "grok:grok-4.3": { samples: [3000, 3000, 3000], updatedAt: now } },
+      }),
+    };
+    const rWrongSchema = await runScript({
+      loon: true,
+      store: wrongSchemaStore,
+      body: song,
+      nowFn: () => now,
+      argument: vercelGrokArg,
+      translateHandler: (req) => {
+        if (req.provider === "vercel") {
+          assert.ok(req.timeout >= 9900 && req.timeout <= 10000, "wrong schema must fall back to static reserve");
+          return { status: 402, body: JSON.stringify({ error: { message: "credits exhausted" } }) };
+        }
+        now += 3000;
+        return grokResponse('{"t":["錯schema忽略"]}');
+      },
+    });
+    assert.ok(!rWrongSchema.logs.some((l) => l.includes("dynamic tier reserve")), rWrongSchema.logs.join("\n"));
+
+    // Sub-1ms sample sanitization preserves >=1ms when loaded from storage.
+    const subMsStore = {
+      spotify_lyrics_ai_latency_v1: JSON.stringify({
+        schema: 1,
+        providers: { "grok:grok-4.3": { samples: [0.2, 2500], updatedAt: now } },
+      }),
+    };
+    await runScript({
+      loon: true,
+      store: subMsStore,
+      body: song,
+      nowFn: () => now,
+      argument: grokArg,
+      translateHandler: () => {
+        now += 2500;
+        return grokResponse('{"t":["小數消毒"]}');
+      },
+    });
+    assert.deepStrictEqual(JSON.parse(subMsStore.spotify_lyrics_ai_latency_v1).providers["grok:grok-4.3"].samples, [1, 2500, 2500]);
   });
 
   await test("skips redundant persistentStore writes on unchanged state and retains 20 songs under 48-entry / 7-day cache", async () => {

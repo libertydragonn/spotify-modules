@@ -104,7 +104,7 @@ const AI_EXPLICIT_TOTAL_MS = 17000;
 const AI_GOOGLE_RESERVE_MS = 2000;
 const AI_HEAVY_GEMINI_REQ_MS = 4000;
 const AI_REQ_MS = 5000;
-const AI_EXTENDED_REQ_MS = 7000;
+const AI_DEEPSEEK_REQ_MS = 15000;
 const AI_VERCEL_DEEPSEEK_REQ_MS = 15000;
 const AI_GROK_REQ_MS = 15000;
 const AI_CF_REQ_MS = 15000;
@@ -128,13 +128,15 @@ const AI_LATENCY_MAX_SAMPLES = 5;
 const AI_LATENCY_MIN_SAMPLES = 3;
 const AI_LATENCY_FACTOR = 1.2;
 const AI_LATENCY_MIN_RESERVE_MS = 1500;
-const AI_LATENCY_MAX_RESERVE_MS = 12000;
 const AI_LATENCY_MIN_BASE_RATIO = 0.6;
 const AI_LATENCY_MAX_PROVIDERS = 24;
+const AI_LATENCY_TTL_MS = 48 * 60 * 60 * 1000;
+const AI_LATENCY_REFRESH_MS = 6 * 60 * 60 * 1000;
+const AI_LATENCY_BUCKET_MS = 250;
 // Bump SCRIPT_VERSION on every behavior change: stored AI cooldowns from an older script (or from a
 // different provider/model configuration) are ignored automatically, so updating the module never
 // leaves the user stuck on a stale cooldown unless they explicitly want to keep it.
-const SCRIPT_VERSION = "2026-12-27.12";
+const SCRIPT_VERSION = "2026-12-27.13";
 const AI_STATE_SCHEMA = 2;
 const AI_COOLDOWN_MS = 5 * 60 * 1000;
 const AI_OPENROUTER_429_COOLDOWN_MS = 60 * 1000;
@@ -1198,22 +1200,25 @@ const VOCAL_CHANT_RE = /^(?:la|na|da|ba|ha|tra|sha|doo)$/i;
 // Deliberately does NOT match mixed-unit words such as "banana" (ba+na+na).
 const VOCAL_REPEAT_RE = /^(la|na|da|ba|ha|tra|sha|doo)\1+$/i;
 const VOCAL_TOKEN_SPLIT_RE = /[\s()[\]'".,!?~♪\-–—。，！？、；：（）【】「」『』・…〜～]+/;
-// CJK interjection/vocal characters for whole-line repeated-syllable detection.
-const VOCAL_ZH_CHARS_RE = /^[啊呀哦喔噢呃嗯哼嘿啦呐哇哟唷咿喂哈呵嘻嚕囉咯啰嘛耶呦吼呜嗚]+$/;
-const VOCAL_JA_CHARS_RE =
-  /^[あいうえおんらりるれろやゆよわをんはひふへほぁぃぅぇぉゃゅょっーアイウエオンラリルレロヤユヨワヲンハヒフヘホァィゥェォャュョッ]+$/;
-const VOCAL_KO_CHARS_RE = /^[아어오우으음흠헤야와워웨예호후하허히흐라랄나다바]+$/;
+// CJK interjection/vocal patterns for conservative whole-line hum/chant detection.
+const VOCAL_ZH_CHARS_RE = /^[啊呀哦喔噢呃嗯哼嘿啦呐哇哟唷咿哈呵嘻嚕囉咯啰耶呦吼呜嗚]+$/;
+const VOCAL_JA_UNIT_RE = /^[あおうえらるなはんアオウエラルナハン]$/;
+const VOCAL_JA_PROLONGED_RE = /^(?:[あおうえらるなはアオウエラルナハ]ー){2,}$/;
+const VOCAL_KO_HUM_RE = /^[아어오우으음흠하허호후히흐라]$/;
+const VOCAL_KO_CHANT_RE = /^[나바다야와]$/;
+const VOCAL_KO_LALA_RE = /^(?:랄라){2,}$/;
+
+function isAllSameChar(chars) {
+  if (chars.length < 2) return false;
+  for (let i = 1; i < chars.length; i++) {
+    if (chars[i] !== chars[0]) return false;
+  }
+  return true;
+}
 
 function isPeriodicVocalization(chars) {
   if (chars.length < 2) return false;
-  let same = true;
-  for (let i = 1; i < chars.length; i++) {
-    if (chars[i] !== chars[0]) {
-      same = false;
-      break;
-    }
-  }
-  if (same) return true;
+  if (isAllSameChar(chars)) return true;
   if (chars.length >= 4 && chars.length % 2 === 0) {
     let pair = true;
     for (let i = 2; i < chars.length; i++) {
@@ -1240,15 +1245,18 @@ function isVocalizationOnly(line) {
   }
   if (allFiller) return true;
   if (allChant && tokens.length >= 2) return true;
-  // CJK: only whole-line periodic repetitions of interjection characters (e.g. 啊啊啊,
-  // 啦啦啦, ララララ, あーあー, 나나나, 라라라). Normal words/sentences and single
-  // syllables (La / 啊 / ラ) still go to translation; mixed lines are never matched.
+  // CJK: conservatively skip only genuine whole-line hums/chants (e.g. 啊啊啊, 啦啦啦, 嘿哟嘿哟,
+  // ララララ, あーあー, オーオー, 나나나, 라라라, 음음, 랄라랄라). Normal words, mimetic adverbs
+  // (ふわふわ, ひらひら, いい, 하나하나) and single syllables (La / 啊 / ラ / 나) still go to translation.
   const compact = tokens.join("");
   const chars = Array.from(compact);
-  if (!isPeriodicVocalization(chars)) return false;
-  if (VOCAL_ZH_CHARS_RE.test(compact)) return true;
-  if (VOCAL_JA_CHARS_RE.test(compact) && /[^ー]/.test(compact)) return true;
-  if (VOCAL_KO_CHARS_RE.test(compact)) return true;
+  if (isPeriodicVocalization(chars) && VOCAL_ZH_CHARS_RE.test(compact)) return true;
+  if (chars.length >= 3 && isAllSameChar(chars) && VOCAL_JA_UNIT_RE.test(chars[0])) return true;
+  if (VOCAL_JA_PROLONGED_RE.test(compact)) return true;
+  if (isAllSameChar(chars) && (VOCAL_KO_HUM_RE.test(chars[0]) || (chars.length >= 3 && VOCAL_KO_CHANT_RE.test(chars[0])))) {
+    return true;
+  }
+  if (VOCAL_KO_LALA_RE.test(compact)) return true;
   return false;
 }
 
@@ -1386,12 +1394,17 @@ function saveProviderState(state) {
   writeStore(PROVIDER_STORE_KEY, next);
 }
 
-function loadAiLatencyStats() {
-  const stats = { schema: AI_LATENCY_SCHEMA, providers: {} };
+function loadAiLatencyStats(now) {
+  const checkNow = typeof now === "number" ? now : Date.now();
   const raw = readStore(AI_LATENCY_STORE_KEY);
-  if (!raw) return stats;
+  const stats = {
+    schema: AI_LATENCY_SCHEMA,
+    providers: Object.create(null),
+    _raw: typeof raw === "string" ? raw : "",
+  };
+  if (!stats._raw) return stats;
   try {
-    const parsed = JSON.parse(raw);
+    const parsed = JSON.parse(stats._raw);
     if (
       !parsed ||
       typeof parsed !== "object" ||
@@ -1403,15 +1416,23 @@ function loadAiLatencyStats() {
     }
     const names = Object.keys(parsed.providers);
     for (let i = 0; i < names.length; i++) {
-      const entry = parsed.providers[names[i]];
+      const name = names[i];
+      if (!name || name === "__proto__" || name === "constructor" || name === "prototype") continue;
+      const entry = parsed.providers[name];
       if (!entry || !Array.isArray(entry.samples)) continue;
+      const updatedAt = typeof entry.updatedAt === "number" && entry.updatedAt > 0 ? entry.updatedAt : 0;
+      if (updatedAt > 0 && checkNow - updatedAt > AI_LATENCY_TTL_MS) continue;
       const samples = [];
       for (let j = 0; j < entry.samples.length; j++) {
         const n = entry.samples[j];
-        if (typeof n === "number" && n > 0 && n < 1e9) samples.push(Math.min(60000, Math.round(n)));
+        if (typeof n === "number" && n > 0 && n < 1e9) {
+          samples.push(Math.min(60000, Math.max(1, Math.round(n))));
+        }
       }
       if (samples.length > 0) {
-        stats.providers[names[i]] = { samples: samples.slice(-AI_LATENCY_MAX_SAMPLES) };
+        const clean = { samples: samples.slice(-AI_LATENCY_MAX_SAMPLES) };
+        if (updatedAt > 0) clean.updatedAt = updatedAt;
+        stats.providers[name] = clean;
       }
     }
   } catch (e) {}
@@ -1421,28 +1442,64 @@ function loadAiLatencyStats() {
 function saveAiLatencyStats(stats) {
   if (!stats || !stats.providers) return;
   const names = Object.keys(stats.providers);
+  if (names.length === 0) {
+    if (!stats._raw) return;
+    writeStore(AI_LATENCY_STORE_KEY, "");
+    stats._raw = "";
+    return;
+  }
   if (names.length > AI_LATENCY_MAX_PROVIDERS) {
     const keep = names.slice(names.length - AI_LATENCY_MAX_PROVIDERS);
-    const trimmed = {};
+    const trimmed = Object.create(null);
     for (let i = 0; i < keep.length; i++) trimmed[keep[i]] = stats.providers[keep[i]];
     stats.providers = trimmed;
   }
   const next = JSON.stringify({ schema: AI_LATENCY_SCHEMA, providers: stats.providers });
-  if (readStore(AI_LATENCY_STORE_KEY) === next) return;
+  if (stats._raw === next) return;
   writeStore(AI_LATENCY_STORE_KEY, next);
+  stats._raw = next;
 }
 
-function recordAiProviderLatency(providerName, elapsedMs) {
+function recordAiProviderLatency(stats, providerName, elapsedMs, now) {
   if (!providerName || typeof elapsedMs !== "number" || !(elapsedMs > 0)) return;
-  const ms = Math.min(60000, Math.max(1, Math.round(elapsedMs)));
-  const stats = loadAiLatencyStats();
-  const entry = stats.providers[providerName] || { samples: [] };
+  if (providerName === "__proto__" || providerName === "constructor" || providerName === "prototype") return;
+  const ts = typeof now === "number" ? now : Date.now();
+  const ms = Math.min(
+    60000,
+    Math.max(AI_LATENCY_BUCKET_MS, Math.round(elapsedMs / AI_LATENCY_BUCKET_MS) * AI_LATENCY_BUCKET_MS),
+  );
+  const target = stats && stats.providers ? stats : loadAiLatencyStats(ts);
+  const prev = target.providers[providerName];
+  const prevSamples = prev && Array.isArray(prev.samples) ? prev.samples : [];
+  const nextSamples = prevSamples.concat([ms]).slice(-AI_LATENCY_MAX_SAMPLES);
+  let samplesUnchanged = nextSamples.length === prevSamples.length;
+  if (samplesUnchanged) {
+    for (let i = 0; i < nextSamples.length; i++) {
+      if (nextSamples[i] !== prevSamples[i]) {
+        samplesUnchanged = false;
+        break;
+      }
+    }
+  }
+  const updatedFresh =
+    Boolean(prev) &&
+    typeof prev.updatedAt === "number" &&
+    ts >= prev.updatedAt &&
+    ts - prev.updatedAt < AI_LATENCY_REFRESH_MS;
+  if (samplesUnchanged && updatedFresh && Object.keys(target.providers).length < AI_LATENCY_MAX_PROVIDERS) {
+    return;
+  }
   // Re-insert so the bounding of provider entries drops the least recently used ones.
+  delete target.providers[providerName];
+  target.providers[providerName] = { samples: nextSamples, updatedAt: ts };
+  saveAiLatencyStats(target);
+}
+
+function clearAiProviderLatency(stats, providerName) {
+  if (!providerName || !stats || !stats.providers || !stats.providers[providerName]) return false;
   delete stats.providers[providerName];
-  entry.samples.push(ms);
-  if (entry.samples.length > AI_LATENCY_MAX_SAMPLES) entry.samples = entry.samples.slice(-AI_LATENCY_MAX_SAMPLES);
-  stats.providers[providerName] = entry;
   saveAiLatencyStats(stats);
+  return true;
 }
 
 function buildAiStateFingerprint(aiConfig, aiProviders) {
@@ -2262,11 +2319,17 @@ function extractGrokResponseText(bodyText) {
     throw makeControlError("grok response incomplete: " + reason, true);
   }
   let text = data && typeof data.output_text === "string" ? data.output_text : "";
+  let hasReasoning = false;
+  let refusalText = "";
   if (!text.trim() && data && Array.isArray(data.output)) {
     const parts = [];
     for (let i = 0; i < data.output.length; i++) {
       const item = data.output[i];
       if (!item || typeof item !== "object") continue;
+      if (item.type === "reasoning") {
+        hasReasoning = true;
+        continue;
+      }
       if (item.type !== "message" && item.role !== "assistant") continue;
       if (typeof item.content === "string") {
         parts.push(item.content);
@@ -2275,7 +2338,13 @@ function extractGrokResponseText(bodyText) {
       if (!Array.isArray(item.content)) continue;
       for (let j = 0; j < item.content.length; j++) {
         const part = item.content[j];
-        if (part && (part.type === "output_text" || part.type === "text") && typeof part.text === "string") {
+        if (!part || typeof part !== "object") continue;
+        if (part.type === "refusal") {
+          const r = typeof part.refusal === "string" ? part.refusal : typeof part.text === "string" ? part.text : "";
+          if (r.trim()) refusalText = r;
+          continue;
+        }
+        if ((part.type === "output_text" || part.type === "text") && typeof part.text === "string") {
           parts.push(part.text);
         }
       }
@@ -2284,7 +2353,20 @@ function extractGrokResponseText(bodyText) {
   }
   if (!text.trim() && data && Array.isArray(data.choices) && data.choices[0] && data.choices[0].message) {
     const msg = data.choices[0].message;
+    if (typeof msg.refusal === "string" && msg.refusal.trim()) refusalText = msg.refusal;
     if (typeof msg.content === "string") text = msg.content;
+    if (
+      (typeof msg.reasoning === "string" && msg.reasoning.trim()) ||
+      (typeof msg.reasoning_content === "string" && msg.reasoning_content.trim())
+    ) {
+      hasReasoning = true;
+    }
+  }
+  if (refusalText.trim()) {
+    throw makeControlError("AI refusal: " + refusalText.replace(/\s+/g, " ").trim().slice(0, 120), true);
+  }
+  if (!text.trim() && hasReasoning) {
+    throw makeControlError("empty grok content (reasoning only)", true);
   }
   if (!text.trim()) throw new Error("empty grok response");
   return text;
@@ -2295,18 +2377,28 @@ function parseAiTranslationArray(rawText, batch, transMap) {
   const fenceMatch = /```(?:json)?\s*([\s\S]*?)\s*```/i.exec(cleaned);
   if (fenceMatch) cleaned = fenceMatch[1].trim();
   let parsed;
+  let hasParsed = false;
   try {
     parsed = JSON.parse(cleaned);
+    hasParsed = true;
   } catch (e) {
     const objStart = cleaned.indexOf("{");
     const objEnd = cleaned.lastIndexOf("}");
     const arrStart = cleaned.indexOf("[");
     const arrEnd = cleaned.lastIndexOf("]");
     if (objStart !== -1 && objEnd > objStart) {
-      parsed = JSON.parse(cleaned.slice(objStart, objEnd + 1));
-    } else if (arrStart !== -1 && arrEnd > arrStart) {
-      parsed = JSON.parse(cleaned.slice(arrStart, arrEnd + 1));
-    } else {
+      try {
+        parsed = JSON.parse(cleaned.slice(objStart, objEnd + 1));
+        hasParsed = true;
+      } catch (eObj) {}
+    }
+    if (!hasParsed && arrStart !== -1 && arrEnd > arrStart) {
+      try {
+        parsed = JSON.parse(cleaned.slice(arrStart, arrEnd + 1));
+        hasParsed = true;
+      } catch (eArr) {}
+    }
+    if (!hasParsed) {
       throw makeControlError("invalid AI JSON", true);
     }
   }
@@ -2389,7 +2481,7 @@ function isHeavyGeminiModel(provider) {
 
 function getAiRequestTimeoutMs(provider) {
   if (isHeavyGeminiModel(provider)) return AI_HEAVY_GEMINI_REQ_MS;
-  if (provider && provider.type === "deepseek") return AI_EXTENDED_REQ_MS;
+  if (provider && provider.type === "deepseek") return AI_DEEPSEEK_REQ_MS;
   if (provider && provider.type === "grok") return AI_GROK_REQ_MS;
   if (provider && provider.type === "cloudflare") return AI_CF_REQ_MS;
   if (provider && provider.type === "openrouter") return AI_OPENROUTER_REQ_MS;
@@ -2451,8 +2543,10 @@ function buildAiProviderRequest(provider, prompts, aiConfig) {
       payload.reasoning_effort = "none";
     } else if (/^google\/gemini-(?:helium|3|4)/i.test(provider.model)) {
       payload.reasoning_effort = "low";
-    } else if (/^openai\/gpt-5/i.test(provider.model)) {
+    } else if (/^openai\/gpt-5(?:\.0)?(?:$|-)/i.test(provider.model)) {
       payload.reasoning_effort = "minimal";
+    } else if (/^openai\/gpt-(?:5\.[1-9]|6)/i.test(provider.model)) {
+      payload.reasoning_effort = "none";
     } else if (/^deepseek\/deepseek-v4/i.test(provider.model)) {
       payload.reasoning_effort = "none";
     }
@@ -2683,16 +2777,6 @@ function listDownstreamAvailableProviders(aiProviders, currentIndex, aiState, no
   return providers;
 }
 
-function listDownstreamAvailableTiers(aiProviders, currentIndex, aiState, now) {
-  return listDownstreamAvailableProviders(aiProviders, currentIndex, aiState, now).map(function (p) {
-    return p.type;
-  });
-}
-
-function countDownstreamAvailableTiers(aiProviders, currentIndex, aiState, now) {
-  return listDownstreamAvailableProviders(aiProviders, currentIndex, aiState, now).length;
-}
-
 function computeAiTierBudget(aiProviders, aiState, now, aiDeadline, aiConfig) {
   const initialAiBudget = Math.max(0, aiDeadline - now);
   const activeTiers = countAvailableTiers(aiProviders, aiState, now);
@@ -2718,19 +2802,15 @@ function computeObservedReserve(providerName, baseReserve, latencyStats) {
       : null;
   const samples = entry && Array.isArray(entry.samples) ? entry.samples : [];
   if (samples.length < AI_LATENCY_MIN_SAMPLES) return null;
-  const sorted = samples.slice().sort(function (a, b) {
-    return a - b;
-  });
-  const idx = Math.max(0, Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.9) - 1));
-  const p90 = sorted[idx];
-  const observed = Math.min(
-    AI_LATENCY_MAX_RESERVE_MS,
-    Math.max(AI_LATENCY_MIN_RESERVE_MS, Math.round(p90 * AI_LATENCY_FACTOR)),
-  );
+  let maxMs = samples[0];
+  for (let i = 1; i < samples.length; i++) {
+    if (samples[i] > maxMs) maxMs = samples[i];
+  }
+  const observed = Math.max(AI_LATENCY_MIN_RESERVE_MS, Math.round(maxMs * AI_LATENCY_FACTOR));
   // Dynamic adjustment only lowers the static reserve (never raises it), so the primary provider
   // never gets less time than before while the fallback gets a data-backed window.
   const reserve = Math.max(Math.round(baseReserve * AI_LATENCY_MIN_BASE_RATIO), Math.min(baseReserve, observed));
-  return { reserve: reserve, p90: p90, samples: samples.length };
+  return { reserve: reserve, maxMs: maxMs, samples: samples.length };
 }
 
 function computeDownstreamReservePlan(downstreamProviders, tierReserveUnit, explicitMode, activeTiers, latencyStats) {
@@ -2757,8 +2837,8 @@ function computeDownstreamReservePlan(downstreamProviders, tierReserveUnit, expl
             reserve +
             "ms (base " +
             base +
-            "ms, p90 " +
-            observed.p90 +
+            "ms, max " +
+            observed.maxMs +
             "ms x" +
             AI_LATENCY_FACTOR +
             ", samples " +
@@ -2886,7 +2966,8 @@ async function translateLinesWithAi(
   const tierReserveUnit = tierBudget.tierReserveUnit;
   const minTierAttemptMs = tierBudget.minTierAttemptMs;
   const explicitMode = tierBudget.explicitMode;
-  const aiLatencyStats = loadAiLatencyStats();
+  const aiLatencyStats = loadAiLatencyStats(now);
+  let lastDynamicReserveLog = "";
 
   for (let i = 0; i < aiProviders.length; i++) {
     const provider = aiProviders[i];
@@ -2924,7 +3005,8 @@ async function translateLinesWithAi(
       aiLatencyStats,
     );
     const downstreamReserveMs = downstreamPlan.reserveMs;
-    if (downstreamPlan.dynamic) {
+    if (downstreamPlan.dynamic && downstreamPlan.dynamicDetail !== lastDynamicReserveLog) {
+      lastDynamicReserveLog = downstreamPlan.dynamicDetail;
       console.log("spotify-lyrics: dynamic tier reserve: " + downstreamPlan.dynamicDetail);
     }
     const tierDeadline =
@@ -2961,9 +3043,12 @@ async function translateLinesWithAi(
         }
         if (providerMap.get(uniqueLines[k]) !== uniqueLines[k]) changed = true;
       }
-      // Record only successful attempts: failures/timeouts are handled by cooldowns and must not
-      // inflate the reserve estimate for a provider that may simply be down.
-      recordAiProviderLatency(provider.name, Date.now() - providerStartedAt);
+      // Record only complete, changed translations: failures/timeouts/unchanged replies must not
+      // distort the reserve estimate for downstream fallback attempts.
+      if (complete && changed) {
+        const finishedAt = Date.now();
+        recordAiProviderLatency(aiLatencyStats, provider.name, finishedAt - providerStartedAt, finishedAt);
+      }
       const servedProviderName =
         provider.type === "openrouter" && provider.servedModel
           ? "openrouter:" + provider.servedModel
@@ -2988,6 +3073,13 @@ async function translateLinesWithAi(
       const msg = sanitizeLogText(e && e.message ? e.message : String(e), aiConfig);
       failures.push(provider.name + ": " + msg);
       const isTimeout = (!e || e.status === undefined) && /timeout/i.test(msg);
+      if (isTimeout && clearAiProviderLatency(aiLatencyStats, provider.name)) {
+        console.log(
+          "spotify-lyrics: cleared latency history for " +
+            provider.name +
+            " after timeout (reverted to static reserve)",
+        );
+      }
       if (isHeavyGeminiModel(provider) && isTimeout) {
         heavyGeminiTimedOut = true;
       }
@@ -3306,6 +3398,7 @@ function formatModelBadge(providerName, cachedBy, sourceNote) {
   else if (eff === "vercel:deepseek/deepseek-v4.1-flash-1214") label = "Vercel DeepSeek V4.1 Flash";
   else if (eff === "vercel:google/gemini-2.5-flash-lite") label = "Vercel Gemini 2.5 Lite";
   else if (eff === "vercel:openai/gpt-5-nano") label = "Vercel GPT-5 Nano";
+  else if (eff === "vercel:openai/gpt-5.4-nano") label = "Vercel GPT-5.4 Nano";
   else if (eff === "vercel:openai/gpt-4.1-nano") label = "Vercel GPT-4.1 Nano";
   else if (eff === "vercel:google/gemini-3.5-flash-lite") label = "Vercel Gemini 3.5 Lite";
   else if (eff.indexOf("vercel:") === 0) label = "Vercel " + eff.slice(7);
@@ -3390,8 +3483,9 @@ async function main() {
     if (consumedResetAiToken) writeStore(RESET_AI_STATE_KEY, "");
   } else if (resetAiToken !== consumedResetAiToken) {
     if (readStore(AI_STATE_STORE_KEY)) writeStore(AI_STATE_STORE_KEY, "");
+    if (readStore(AI_LATENCY_STORE_KEY)) writeStore(AI_LATENCY_STORE_KEY, "");
     writeStore(RESET_AI_STATE_KEY, resetAiToken);
-    console.log("spotify-lyrics: resetAi one-shot cleared AI cooldown state");
+    console.log("spotify-lyrics: resetAi one-shot cleared AI cooldown state and latency history");
     notifyAiStateReset();
   }
   if (!cacheEnabled) clearLyricsCacheIfPresent();

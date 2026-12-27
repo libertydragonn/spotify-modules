@@ -31,7 +31,7 @@
 
 - **設定欄位**：`useDeepseek` + `deepseekKey`；選填 `deepseekModel`。留空或 `useDeepseek=false` 則完全不呼叫。
 - **預設模型**：**`deepseek-flash`**（目前由 DeepSeek-V4.1-Flash-1214 提供）。
-- **請求格式**：端點 `https://api.deepseek.com/chat/completions`（Bearer `deepseekKey`）；`thinking: { type: "disabled" }` 關閉思考、`response_format: { type: "json_object" }` 強制 JSON；單次上限 `7s`。
+- **請求格式**：端點 `https://api.deepseek.com/chat/completions`（Bearer `deepseekKey`）；`thinking: { type: "disabled" }` 關閉思考、`response_format: { type: "json_object" }` 強制 JSON；單次上限 `15s`。
 - **自訂模型**：`deepseekModel` 可填例如 `deepseek-v4-pro`（較貴且預設思考，可能較慢）。設定後只使用該模型，不再附加 `deepseek-flash`；失敗時依一般規則往下一層（不退回 Google 翻譯）。
 - **計費**：**付費餘額制、非免費層**（platform.deepseek.com 儲值）。依官方 2026-12 價目（每 1M tokens，快取未命中）：**尖峰 \$0.30 輸入／\$1.20 輸出、離峰 \$0.15／\$0.60**。尖峰為 UTC 週一至週五 01:00–04:00 與 06:00–10:00，其餘含週末為離峰。依每首約 600 input + 500 output 估算，尖峰約 \$0.00078／首、離峰約 \$0.00039／首。
 - **定位**：與 Vercel 主模型同一顆 DeepSeek-V4.1-Flash-1214，但走 DeepSeek 官方直連，離峰更便宜、不受 Gateway 免費層模型限制；適合已儲值官方餘額、想要最穩定中文譯文的人。
@@ -105,11 +105,10 @@
   - 重型 Gemini（`gemini-helium`／`gemini-4-hydrogen` 等非 flash-lite）：`4s`；逾時立即冷卻 5 分鐘並跳轉 `gemini-3.5-flash-lite`。
   - 其餘 Gemini 與 Vercel 備援模型：`5s`。
 - Vercel 主模型 DeepSeek V4.1 Flash 1214：`15s`（原本 7s 對 60 行以上歌詞太短，容易逾時）。
-- 官方 DeepSeek：`7s`。
-- 官方 Grok、OpenRouter 與 Cloudflare：`15s`。
-- 實際仍受層級預算限制：指定模型／`strictModel` 單獨使用時可吃滿各供應商上限（Vercel DeepSeek／Grok／OpenRouter／Cloudflare 為 15s）；自動模式受 12.5s AI 截止限制最多 12.5s。
+- 官方 DeepSeek、官方 Grok、OpenRouter 與 Cloudflare：`15s`。
+- 實際仍受層級預算限制：指定模型／`strictModel` 單獨使用時可吃滿各供應商上限（Vercel DeepSeek／官方 DeepSeek／Grok／OpenRouter／Cloudflare 為 15s）；自動模式受 12.5s AI 截止限制最多 12.5s。
 - **小型顯式接替鏈的 Grok 保留時間**：在指定模型／`strictModel` 模式且同時配置 Vercel→Grok（例如 `aiOrder=vercel,grok`，啟用的層級 ≤3）時，會替下游 Grok 保留 `7s`：Vercel 約可用 `10s`，Vercel 失敗後 Grok 約有 `7s`。若 Vercel 很快失敗（402／403／429），Grok 仍可用幾乎完整的 15s；若 Vercel 是慢慢逾時，Grok 只剩約 7s，長歌詞搭配 `grok-4.7` 可能仍偏慢，建議 fallback 用較快的 `grok-4.3`（`grokModel` 留空即預設）或只使用 Vercel。
-- **動態預留（依成功延遲保守微調）**：每個供應商「成功嘗試」的最近 5 次耗時會記錄在 `spotify_lyrics_ai_latency_v1`（只記成功，不記逾時／失敗，避免把故障誤當成正常速度）。當某下游供應商累積至少 3 個成功樣本，會以最近樣本的 p90 × 1.2 估計實際需要時間，再將該下游預留設為 `max(靜態預留 × 0.6, min(靜態預留, observed))`——也就是**只會下調、絕不高於原本靜態預留**，不會為了慢 fallback 反而壓縮主要供應商。例：Grok 最近 3 次成功都是 4s → 特別保留由 7s 降到 4.8s，Vercel 可用約 12.2s；若 Grok 樣本不足 3 次或較慢，維持原本 7s。日誌會顯示 `dynamic tier reserve: grok:grok-4.3=4800ms (base 7000ms, p90 4000ms x1.2, samples 3)`。
+- **動態預留（依成功延遲保守微調）**：每個供應商最近 5 次「完整且有變更」的成功翻譯耗時（量化為 250ms 區間、48 小時 TTL、6 小時刷新防抖，避免多餘寫入）會記錄在 `spotify_lyrics_ai_latency_v1`。當某下游供應商累積至少 3 個有效樣本，會以最近樣本的 **最大值（`max`）× 1.2** 估計實際需要時間（`observed` 下限 `1500ms`），再將該下游預留設為 `max(靜態預留 × 0.6, min(靜態預留, observed))`——也就是**只會下調、絕不高於原本靜態預留**（註：4 層靜態 `2000ms` 與 6 層靜態 `1600ms` 下，`observed` 下限 `1500ms` 高於 `0.6×`，實際下限為 `1500ms`）。例：Grok 最近 3 次成功都是 4s → 特別保留由 7s 降到 4.8s，Vercel 可用約 12.2s；若樣本不足 3 次、過期或較慢，維持原本 7s。若該下游供應商後續發生逾時，會自動清除其延遲歷史退回靜態預留，避免因短歌樣本導致長歌永久被截短餓死；`resetAi` 也會一併清除。日誌會顯示 `dynamic tier reserve: grok:grok-4.3=4800ms (base 7000ms, max 4000ms x1.2, samples 3)`。
 - **內容／格式問題不冷卻**：模型輸出被截斷（`finishReason:length`）、內容過濾（`finishReason:content_filter`）、拒答（`AI refusal`）、只有思考內容、JSON 無法解析、行數不符或整批未翻譯，都視為模型輸出品質問題，不寫入供應商冷卻，直接往下一層或保留原文；只有 HTTP 狀態錯誤、逾時、配額與認證問題才會冷卻。
 - **層級保留預算**：每個下一級服務商各硬保留 `2.5s`；4 層同時啟用時每層 `2.0s`；6 層（Gemini＋DeepSeek 官方＋Grok 官方＋Vercel＋OpenRouter＋Cloudflare）同時啟用時每層 `1.6s`，自動模式最壞情況仍控制在 `12.5s` AI 預算內。
 - **冷卻時間**：

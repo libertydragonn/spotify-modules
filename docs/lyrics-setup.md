@@ -64,9 +64,9 @@
   - **Surge／Shadowrocket**：把 `resetAi` 由 `false` 改為 `true`（或新字串）。
   - **Stash**：`argument` 設 `resetAi=true`。
   - **Quantumult X**：`$prefs` 設 `spotify_lyrics_reset_ai=true`。
-- 下一次歌詞請求會先清除 AI 冷卻狀態再重試所選模型；日誌顯示 `resetAi one-shot cleared AI cooldown state`，並通知「已重置 AI 冷卻狀態」。
+- 下一次歌詞請求會先清除 AI 冷卻狀態與延遲歷史（`spotify_lyrics_ai_latency_v1`）再重試所選模型；日誌顯示 `resetAi one-shot cleared AI cooldown state and latency history`，並通知「已重置 AI 冷卻狀態」。
 - 重複使用規則同 `clearCache`（Loon 關掉後播一首歌再開；其他可換新字串或 `false`→`true`）。
-- 只清 AI 冷卻／錯誤狀態，不清 `spotify_lyrics_cache_v1` 翻譯快取、不清 Key、不改供應商偏好。
+- 只清 AI 冷卻／錯誤狀態與延遲統計，不清 `spotify_lyrics_cache_v1` 翻譯快取、不清 Key、不改供應商偏好。
 
 ## 排查未觸發或仍是舊譯文
 
@@ -92,14 +92,15 @@
 - `xxx: cooldown (last error: ...) [retry in Ns]` ＝ 該供應商在冷卻中、本次直接跳過；括號內是上次失敗原因（金鑰已遮罩），`retry in Ns` 是還需等待的秒數。OpenRouter 上游 429（每次請求）冷卻 **60 秒**，OpenRouter 每日免費額度用完或其他供應商一般 429 冷卻 5 分鐘，每日配額（`free-models-per-day` 等）冷卻 60 分鐘；可用 `resetAi` 立即重置重試或等冷卻到期。
 - `AI request <provider> timeout=Nms (remaining=Mms)` ＝ 實際送出前記錄的單次 timeout 與當下剩餘 AI 預算；若 `timeout` 比該供應商平常的上限小很多，代表它被下游預留時間壓縮了。
 - `tier budget reserved (need Xms, Yms left; plan: type=Zms, ...)` ＝ 為了保留時間給下游供應商，這一層直接跳過；會顯示還差多少時間，以及各下游供應商實際保留了多少毫秒。
-- `dynamic tier reserve: <provider>=<reserve>ms (base ...ms, p90 ...ms x1.2, samples N)` ＝ 依最近成功耗時下調了下游預留（樣本需 ≥3）。動態調整**只會下調、不會高於原本靜態預留**；樣本不足或延遲較慢時維持原常數。耗時統計存於 `spotify_lyrics_ai_latency_v1`，只記錄成功嘗試，不記錄逾時／失敗。
+- `dynamic tier reserve: <provider>=<reserve>ms (base ...ms, max ...ms x1.2, samples N)` ＝ 依最近成功耗時（250ms 量化、最大值 `max`）下調了下游預留（樣本需 ≥3、48 小時 TTL）。動態調整**只會下調、不會高於原本靜態預留**；樣本不足、過期或延遲較慢時維持原常數。耗時統計存於 `spotify_lyrics_ai_latency_v1`，只記錄完整且有變更的成功翻譯，不記錄逾時／失敗／未變更輸出。
+- `cleared latency history for <provider> after timeout (reverted to static reserve)` ＝ 該供應商發生逾時，已自動清除其過樂觀的延遲樣本並退回原本靜態預留，避免因先前短歌樣本導致長歌永久被截短超時；`resetAi` 也會一併清除。
 - `AI response parse failed via ... | response prefix: ...` ＝ 模型回傳格式無法解析或行數不符；`response prefix` 是遮罩後最多 140 字的開頭片段，方便判斷是模型格式問題（不含金鑰）。
 - `ignored N leading/trailing blank AI entries` ＝ 模型在 JSON 陣列前後多包了空白項目，已保守移除；只有前後空白項目會被忽略，中間多出的真實文字仍會判定行數不符，避免譯文錯位。
 - `finishReason:length (no usable text)`、`finishReason:content_filter`、`AI refusal: ...`、`empty <provider> content (reasoning only)` ＝ 模型輸出被截斷、被內容過濾、拒答或只輸出思考內容；屬於輸出品質問題，**不會冷卻供應商**，會直接往下一層。
 - `ignoring AI cooldowns from previous script/config (legacy -> 版本)` 或 `(config changed)` ＝ **舊版 script 或舊設定留下的冷卻已自動失效**，本次會重新嘗試供應商；更新模組或更改供應商／模型／`strictModel` 後不需要再手動清冷卻。
-- 每行摘要最後的 `ver=2026-12-27.12` ＝ **目前實際執行的 script 版本**；若日誌沒有 `ver=` 或版本較舊，代表 Loon 還在使用舊快取，請重啟 Loon 或等 script 更新後再試。
-- `HTTP 400: 'models' array must have 3 items or fewer.` ＝ OpenRouter 的 `models` 備援陣列最多 3 個模型；`2026-12-27.6` 起免費鏈已縮為 3 個（主模型在內），若仍看到此錯誤代表 script 尚未更新到 `2026-12-27.6` 以上（目前版本為 `2026-12-27.12`）。
-- `resetAi one-shot cleared AI cooldown state` ＝ **`resetAi` 已觸發**，AI 冷卻狀態已清除，本次請求會重新嘗試所選模型。
+- 每行摘要最後的 `ver=2026-12-27.13` ＝ **目前實際執行的 script 版本**；若日誌沒有 `ver=` 或版本較舊，代表 Loon 還在使用舊快取，請重啟 Loon 或等 script 更新後再試。
+- `HTTP 400: 'models' array must have 3 items or fewer.` ＝ OpenRouter 的 `models` 備援陣列最多 3 個模型；`2026-12-27.6` 起免費鏈已縮為 3 個（主模型在內），若仍看到此錯誤代表 script 尚未更新到 `2026-12-27.6` 以上（目前版本為 `2026-12-27.13`）。
+- `resetAi one-shot cleared AI cooldown state and latency history` ＝ **`resetAi` 已觸發**，AI 冷卻狀態與延遲歷史已清除，本次請求會重新嘗試所選模型。
 - `clearCache one-shot cleared N cached translation(s)` ＝ **`clearCache` 已觸發**，本次請求前已清空 N 筆腳本翻譯快取並重新翻譯（`N=0` 表示原本沒有快取）。
 - `strictModel=on and AI failed; keeping original lyrics ...` ＝ **`strictModel=true` 已生效且指定模型失敗**，這次直接保留原文、沒有退回其他供應商或 Google 翻譯。
 - `ignoring cached AI translation by ... (explicit model selection excludes it)` ＝ **指定模型後忽略了其他模型的舊 AI 快取**，改用目前指定的模型重新翻譯。
@@ -123,7 +124,7 @@
 ### Vercel DeepSeek 用一陣子後一直失敗／顯示 request timeout？
 
 - 舊版 Vercel DeepSeek 單次上限只有 **7 秒**；較長的歌詞（60–80 行）經常需要更久，一旦逾時就會被記成 `cooldown (last error: request timeout)` 並冷卻 5 分鐘，期間每首歌都直接跳過 Vercel，所以看起來像「用了一會就不能用」。
-- `2026-12-27.7` 起 Vercel DeepSeek 上限提高到 **15 秒**（`aiOrder` 指定 Vercel 優先時另有 Grok 保留時間，見 [逾時預算](lyrics-providers.md#逾時預算與冷卻)）。更新 script 後，舊版留下的冷卻會因版本變更自動失效，不用手動 `resetAi`；`ver=` 應顯示 `2026-12-27.12`。
+- `2026-12-27.7` 起 Vercel DeepSeek 上限提高到 **15 秒**（`aiOrder` 指定 Vercel 優先時另有 Grok 保留時間，見 [逾時預算](lyrics-providers.md#逾時預算與冷卻)）。更新 script 後，舊版留下的冷卻會因版本變更自動失效，不用手動 `resetAi`；`ver=` 應顯示 `2026-12-27.13`。
 - 想在 `strictModel=true` 下讓 Vercel 失敗時自動改發 Grok：設定
   - `aiOrder=vercel,grok`
   - `vercelKey`、`vercelModel=deepseek/deepseek-v4.1-flash-1214`
