@@ -4799,6 +4799,12 @@ async function runTests() {
     assert.ok(rTimeout.notifications[0].includes("AI 翻譯失敗"), rTimeout.notifications[0]);
     assert.ok(rTimeout.notifications[0].includes("request timeout"), rTimeout.notifications[0]);
     assert.ok(!rTimeout.logs.some((l) => l.includes("AI fallback to Google")), rTimeout.logs.join("\n"));
+    assert.ok(
+      rTimeout.logs.some(
+        (l) => l.includes("AI request vercel:deepseek/deepseek-v4.1-flash-1214 timeout=") && l.includes("remaining="),
+      ),
+      rTimeout.logs.join("\n"),
+    );
     const savedTimeout = JSON.parse(timeoutStore.spotify_lyrics_ai_state_v1);
     assert.ok(savedTimeout.cooldowns["vercel:deepseek/deepseek-v4.1-flash-1214"] > Date.now());
     assert.ok(savedTimeout.cooldowns["grok:grok-4.7"] > Date.now());
@@ -4839,6 +4845,29 @@ async function runTests() {
     });
     assert.strictEqual(rOfficial.requests.length, 0);
     assert.strictEqual(decodeColorLyrics(Buffer.from(rOfficial.result.body)).lines[0].words, "Hello\n官方繁體");
+
+    // Malformed AI output is reported with a sanitized, length-limited response prefix for diagnosis.
+    const rParse = await runScript({
+      body: song,
+      argument: { strictModel: "true", cache: "false", geminiKey: "AIzaEDGE_PARSE", geminiModel: "gemini-helium" },
+      translateHandler: () => ({
+        status: 200,
+        body: JSON.stringify({
+          candidates: [{ content: { parts: [{ text: "plain text not JSON, echo AIzaEDGE_PARSE" }] } }],
+        }),
+      }),
+    });
+    assert.deepStrictEqual({ ...rParse.result }, {});
+    assert.ok(
+      rParse.logs.some(
+        (l) =>
+          l.includes("AI response parse failed via gemini:gemini-helium") &&
+          l.includes("invalid AI JSON") &&
+          l.includes("response prefix:"),
+      ),
+      rParse.logs.join("\n"),
+    );
+    assert.ok(rParse.logs.every((l) => !l.includes("AIzaEDGE_PARSE")), rParse.logs.join("\n"));
   });
 
   await test("skips redundant persistentStore writes on unchanged state and retains 20 songs under 48-entry / 7-day cache", async () => {

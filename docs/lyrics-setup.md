@@ -90,9 +90,12 @@
 - `AI fallback to Google Translate (...)` ＝ **自動模式下已呼叫 AI 但失敗降級**，括號內會顯示實際 HTTP 錯誤原因（例如地區不支援、金鑰無效或配額已滿，且已自動遮罩金鑰）。
 - `explicit model selected and AI failed; keeping original lyrics ...` ＝ **你指定了模型但該模型失敗**，這次保留原文、沒有退回 Google 翻譯；同時會彈出「AI 翻譯失敗，已保留原文」通知顯示遮罩後的錯誤原因。
 - `xxx: cooldown (last error: ...) [retry in Ns]` ＝ 該供應商在冷卻中、本次直接跳過；括號內是上次失敗原因（金鑰已遮罩），`retry in Ns` 是還需等待的秒數。OpenRouter 上游 429（每次請求）冷卻 **60 秒**，OpenRouter 每日免費額度用完或其他供應商一般 429 冷卻 5 分鐘，每日配額（`free-models-per-day` 等）冷卻 60 分鐘；可用 `resetAi` 立即重置重試或等冷卻到期。
+- `AI request <provider> timeout=Nms (remaining=Mms)` ＝ 實際送出前記錄的單次 timeout 與當下剩餘 AI 預算；若 `timeout` 比該供應商平常的上限小很多，代表它被下游預留時間壓縮了。
+- `tier budget reserved (need Xms, Yms left after reserving Zms for ...)` ＝ 為了保留時間給下游供應商，這一層直接跳過；會顯示還差多少時間、保留了多少毫秒給哪些下游供應商。
+- `AI response parse failed via ... | response prefix: ...` ＝ 模型回傳格式無法解析或行數不符；`response prefix` 是遮罩後最多 140 字的開頭片段，方便判斷是模型格式問題（不含金鑰）。
 - `ignoring AI cooldowns from previous script/config (legacy -> 版本)` 或 `(config changed)` ＝ **舊版 script 或舊設定留下的冷卻已自動失效**，本次會重新嘗試供應商；更新模組或更改供應商／模型／`strictModel` 後不需要再手動清冷卻。
-- 每行摘要最後的 `ver=2026-12-27.8` ＝ **目前實際執行的 script 版本**；若日誌沒有 `ver=` 或版本較舊，代表 Loon 還在使用舊快取，請重啟 Loon 或等 script 更新後再試。
-- `HTTP 400: 'models' array must have 3 items or fewer.` ＝ OpenRouter 的 `models` 備援陣列最多 3 個模型；`2026-12-27.6` 起免費鏈已縮為 3 個（主模型在內），若仍看到此錯誤代表 script 尚未更新到 `2026-12-27.6` 以上（目前版本為 `2026-12-27.8`）。
+- 每行摘要最後的 `ver=2026-12-27.9` ＝ **目前實際執行的 script 版本**；若日誌沒有 `ver=` 或版本較舊，代表 Loon 還在使用舊快取，請重啟 Loon 或等 script 更新後再試。
+- `HTTP 400: 'models' array must have 3 items or fewer.` ＝ OpenRouter 的 `models` 備援陣列最多 3 個模型；`2026-12-27.6` 起免費鏈已縮為 3 個（主模型在內），若仍看到此錯誤代表 script 尚未更新到 `2026-12-27.6` 以上（目前版本為 `2026-12-27.9`）。
 - `resetAi one-shot cleared AI cooldown state` ＝ **`resetAi` 已觸發**，AI 冷卻狀態已清除，本次請求會重新嘗試所選模型。
 - `clearCache one-shot cleared N cached translation(s)` ＝ **`clearCache` 已觸發**，本次請求前已清空 N 筆腳本翻譯快取並重新翻譯（`N=0` 表示原本沒有快取）。
 - `strictModel=on and AI failed; keeping original lyrics ...` ＝ **`strictModel=true` 已生效且指定模型失敗**，這次直接保留原文、沒有退回其他供應商或 Google 翻譯。
@@ -117,7 +120,7 @@
 ### Vercel DeepSeek 用一陣子後一直失敗／顯示 request timeout？
 
 - 舊版 Vercel DeepSeek 單次上限只有 **7 秒**；較長的歌詞（60–80 行）經常需要更久，一旦逾時就會被記成 `cooldown (last error: request timeout)` 並冷卻 5 分鐘，期間每首歌都直接跳過 Vercel，所以看起來像「用了一會就不能用」。
-- `2026-12-27.7` 起 Vercel DeepSeek 上限提高到 **15 秒**（`aiOrder` 指定 Vercel 優先時另有 Grok 保留時間，見 [逾時預算](lyrics-providers.md#逾時預算與冷卻)）。更新 script 後，舊版留下的冷卻會因版本變更自動失效，不用手動 `resetAi`；`ver=` 應顯示 `2026-12-27.8`。
+- `2026-12-27.7` 起 Vercel DeepSeek 上限提高到 **15 秒**（`aiOrder` 指定 Vercel 優先時另有 Grok 保留時間，見 [逾時預算](lyrics-providers.md#逾時預算與冷卻)）。更新 script 後，舊版留下的冷卻會因版本變更自動失效，不用手動 `resetAi`；`ver=` 應顯示 `2026-12-27.9`。
 - 想在 `strictModel=true` 下讓 Vercel 失敗時自動改發 Grok：設定
   - `aiOrder=vercel,grok`
   - `vercelKey`、`vercelModel=deepseek/deepseek-v4.1-flash-1214`

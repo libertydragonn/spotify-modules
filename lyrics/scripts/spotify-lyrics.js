@@ -125,7 +125,7 @@ const AI_STATE_STORE_KEY = "spotify_lyrics_ai_state_v1";
 // Bump SCRIPT_VERSION on every behavior change: stored AI cooldowns from an older script (or from a
 // different provider/model configuration) are ignored automatically, so updating the module never
 // leaves the user stuck on a stale cooldown unless they explicitly want to keep it.
-const SCRIPT_VERSION = "2026-12-27.8";
+const SCRIPT_VERSION = "2026-12-27.9";
 const AI_STATE_SCHEMA = 2;
 const AI_COOLDOWN_MS = 5 * 60 * 1000;
 const AI_OPENROUTER_429_COOLDOWN_MS = 60 * 1000;
@@ -2245,11 +2245,7 @@ function getAiRequestTimeoutMs(provider) {
   return AI_REQ_MS;
 }
 
-async function runAiChunk(provider, chunk, sourceLang, targetLang, aiConfig, aiDeadline) {
-  const remaining = aiDeadline - Date.now();
-  if (remaining < MIN_REMAINING_MS) throw makeControlError("AI budget exceeded", true);
-  const reqTimeoutMs = Math.min(getAiRequestTimeoutMs(provider), remaining);
-  const prompts = buildLyricsAiPrompts(chunk, sourceLang, targetLang);
+function buildAiProviderRequest(provider, prompts, aiConfig) {
   let url = "";
   let headers = {};
   let payload = null;
@@ -2399,8 +2395,39 @@ async function runAiChunk(provider, chunk, sourceLang, targetLang, aiConfig, aiD
   } else {
     throw makeControlError("unknown AI provider", true);
   }
+  return { url: url, headers: headers, payload: payload };
+}
 
-  const resp = await sendHttpRequest("POST", url, headers, JSON.stringify(payload), reqTimeoutMs, null);
+function extractAiProviderText(provider, rawBody) {
+  if (provider.type === "gemini") return extractGeminiText(rawBody);
+  if (provider.type === "grok") return extractGrokResponseText(rawBody);
+  return extractOpenAiText(rawBody, provider.type);
+}
+
+async function runAiChunk(provider, chunk, sourceLang, targetLang, aiConfig, aiDeadline) {
+  const remaining = aiDeadline - Date.now();
+  if (remaining < MIN_REMAINING_MS) throw makeControlError("AI budget exceeded", true);
+  const reqTimeoutMs = Math.min(getAiRequestTimeoutMs(provider), remaining);
+  const prompts = buildLyricsAiPrompts(chunk, sourceLang, targetLang);
+  const request = buildAiProviderRequest(provider, prompts, aiConfig);
+  console.log(
+    "spotify-lyrics: AI request " +
+      provider.name +
+      " timeout=" +
+      reqTimeoutMs +
+      "ms (remaining=" +
+      remaining +
+      "ms)",
+  );
+
+  const resp = await sendHttpRequest(
+    "POST",
+    request.url,
+    request.headers,
+    JSON.stringify(request.payload),
+    reqTimeoutMs,
+    null,
+  );
   if (resp.status !== 200) {
     const detail = extractHttpErrorDetail(String(resp.body || ""), aiConfig);
     const err = new Error("HTTP " + resp.status + (detail ? ": " + detail : ""));
@@ -2418,14 +2445,22 @@ async function runAiChunk(provider, chunk, sourceLang, targetLang, aiConfig, aiD
       }
     } catch (e) {}
   }
-  const text =
-    provider.type === "gemini"
-      ? extractGeminiText(rawBody)
-      : provider.type === "grok"
-        ? extractGrokResponseText(rawBody)
-      : extractOpenAiText(rawBody, provider.type);
+  const text = extractAiProviderText(provider, rawBody);
   const batchMap = new Map();
-  parseAiTranslationArray(text, chunk, batchMap);
+  try {
+    parseAiTranslationArray(text, chunk, batchMap);
+  } catch (e) {
+    // Diagnostics only: never include headers/keys, and keep the preview short.
+    const preview = sanitizeLogText(String(text || "").replace(/\s+/g, " ").trim(), aiConfig).slice(0, 140);
+    console.log(
+      "spotify-lyrics: AI response parse failed via " +
+        provider.name +
+        ": " +
+        sanitizeLogText(e && e.message ? e.message : e, aiConfig) +
+        (preview ? " | response prefix: " + preview : ""),
+    );
+    throw e;
+  }
   return batchMap;
 }
 
@@ -2668,7 +2703,18 @@ async function translateLinesWithAi(
     const tierDeadline =
       downstreamTiers > 0 ? Math.max(nowCheck, aiDeadline - downstreamReserveMs) : aiDeadline;
     if (downstreamTiers > 0 && tierDeadline - nowCheck < minTierAttemptMs) {
-      failures.push(provider.name + ": tier budget reserved");
+      failures.push(
+        provider.name +
+          ": tier budget reserved (need " +
+          minTierAttemptMs +
+          "ms, " +
+          Math.max(0, tierDeadline - nowCheck) +
+          "ms left after reserving " +
+          downstreamReserveMs +
+          "ms for " +
+          downstreamTypes.join(",") +
+          ")",
+      );
       continue;
     }
     const providerMap = new Map();
