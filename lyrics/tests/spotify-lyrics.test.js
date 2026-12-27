@@ -216,13 +216,14 @@ function runScript({
   return new Promise((resolve, reject) => {
     const requests = [];
     const logs = [];
+    const notifications = [];
     let settled = false;
     let harnessTimer = null;
     const finish = (result) => {
       if (settled) return;
       settled = true;
       if (harnessTimer) clearTimeout(harnessTimer);
-      resolve({ result, requests, logs, store });
+      resolve({ result, requests, logs, store, notifications });
     };
     const sandbox = {
       $request: { url, method: "GET", headers: requestHeaders },
@@ -242,6 +243,7 @@ function runScript({
           },
       $argument: argument,
       $done: finish,
+      $notification: { post: (...a) => notifications.push(a.map((x) => String(x)).join(" | ")) },
       console: { log: (...a) => logs.push(a.join(" ")) },
       setTimeout,
       clearTimeout,
@@ -2296,6 +2298,195 @@ async function runTests() {
     assert.strictEqual(qxRes.requests.length, 1);
     assert.strictEqual(qxStore.spotify_lyrics_cache_v1, "");
     assert.ok(qxRes.logs.some((l) => l.includes("cache=off")), qxRes.logs.join("\n"));
+  });
+
+  await test("clearCache one-shot clears translated cache while keeping cache on, re-arms after toggle-off or new token, works in Loon and QuanX, and preserves AI/provider state", async () => {
+    const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "Fresh start")] });
+    const store = {};
+    const first = await runScript({
+      store,
+      body: song,
+      translateHandler: (req, q) => ({ status: 200, body: defaultGoogleBody(req.provider, q, () => "第一次翻譯") }),
+    });
+    assert.strictEqual(first.requests.length, 1);
+    assert.ok(store.spotify_lyrics_cache_v1.includes("第一次翻譯"));
+    assert.strictEqual(first.notifications.length, 0);
+
+    store.spotify_lyrics_ai_state_v1 = '{"cooldowns":{"gemini:gemini-helium":9999999999999}}';
+    const providerStateBefore = store.spotify_lyrics_provider_v1;
+    const hit = await runScript({ store, body: song });
+    assert.strictEqual(hit.requests.length, 0);
+
+    // clearCache=true with cache=true: old cache is dropped before lookup, the same request re-translates,
+    // fresh result is cached again, and the user gets one notification.
+    const cleared = await runScript({
+      store,
+      body: song,
+      argument: "lang=zh-TW&mode=bilingual&showModel=true&cache=true&clearCache=true",
+      translateHandler: (req, q) => ({ status: 200, body: defaultGoogleBody(req.provider, q, () => "清除後重譯") }),
+    });
+    assert.strictEqual(cleared.requests.length, 1);
+    assert.ok(cleared.logs.some((l) => l.includes("cache=on")), cleared.logs.join("\n"));
+    assert.ok(
+      cleared.logs.some((l) => l.includes("clearCache one-shot cleared 1 cached translation(s)")),
+      cleared.logs.join("\n"),
+    );
+    assert.strictEqual(cleared.notifications.length, 1);
+    assert.ok(cleared.notifications[0].includes("已清除 1 筆翻譯快取"), cleared.notifications[0]);
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(cleared.result.body)).lines[0].words,
+      "Fresh start\n清除後重譯  〔Google 翻譯〕",
+    );
+    assert.ok(store.spotify_lyrics_cache_v1.includes("清除後重譯"));
+    assert.ok(!store.spotify_lyrics_cache_v1.includes("第一次翻譯"));
+    assert.strictEqual(store.spotify_lyrics_clear_cache_state_v1, "true");
+    assert.strictEqual(store.spotify_lyrics_ai_state_v1, '{"cooldowns":{"gemini:gemini-helium":9999999999999}}');
+    assert.strictEqual(store.spotify_lyrics_provider_v1, providerStateBefore);
+
+    // Leaving clearCache=true does not keep wiping cache: the next request is a cache hit and sends no notification.
+    const stillOn = await runScript({
+      store,
+      body: song,
+      argument: "lang=zh-TW&mode=bilingual&showModel=true&cache=true&clearCache=true",
+    });
+    assert.strictEqual(stillOn.requests.length, 0);
+    assert.strictEqual(stillOn.notifications.length, 0);
+    assert.ok(!stillOn.logs.some((l) => l.includes("clearCache one-shot cleared")));
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(stillOn.result.body)).lines[0].words,
+      "Fresh start\n清除後重譯  〔Google 翻譯·快取〕",
+    );
+
+    // Turning the toggle/param off only re-arms it; it does not clear cached translations by itself.
+    const toggledOff = await runScript({
+      store,
+      body: song,
+      argument: "lang=zh-TW&mode=bilingual&showModel=true&cache=true&clearCache=false",
+    });
+    assert.strictEqual(toggledOff.requests.length, 0);
+    assert.strictEqual(store.spotify_lyrics_clear_cache_state_v1, "");
+
+    // Turning it on again clears once more, even though the token is the same "true" as before.
+    const clearedAgain = await runScript({
+      store,
+      body: song,
+      argument: "lang=zh-TW&mode=bilingual&showModel=true&cache=true&clearCache=true",
+      translateHandler: (req, q) => ({ status: 200, body: defaultGoogleBody(req.provider, q, () => "再清一次") }),
+    });
+    assert.strictEqual(clearedAgain.requests.length, 1);
+    assert.strictEqual(clearedAgain.notifications.length, 1);
+    assert.ok(store.spotify_lyrics_cache_v1.includes("再清一次"));
+
+    // A fresh nonce triggers another clear without first toggling off (handy for Surge/Shadowrocket text params).
+    const nonce = await runScript({
+      store,
+      body: song,
+      argument: "lang=zh-TW&mode=bilingual&showModel=true&cache=true&clearCache=clear2",
+      translateHandler: (req, q) => ({ status: 200, body: defaultGoogleBody(req.provider, q, () => "新令牌重譯") }),
+    });
+    assert.strictEqual(nonce.requests.length, 1);
+    assert.strictEqual(nonce.notifications.length, 1);
+    assert.ok(store.spotify_lyrics_cache_v1.includes("新令牌重譯"));
+    assert.strictEqual(store.spotify_lyrics_clear_cache_state_v1, "clear2");
+
+    // Unresolved {{{clearCache}}} placeholder is ignored and never wipes the cache.
+    const placeholder = await runScript({
+      store,
+      body: song,
+      argument: "lang=zh-TW&mode=bilingual&showModel=true&cache=true&clearCache={{{clearCache}}}",
+    });
+    assert.strictEqual(placeholder.requests.length, 0);
+    assert.strictEqual(placeholder.notifications.length, 0);
+    assert.ok(store.spotify_lyrics_cache_v1.includes("新令牌重譯"));
+
+    // Clearing an already-empty cache still re-translates normally and reports zero cleared entries.
+    const emptyStore = {};
+    const emptyClear = await runScript({
+      store: emptyStore,
+      body: song,
+      argument: "clearCache=true",
+      translateHandler: (req, q) => ({ status: 200, body: defaultGoogleBody(req.provider, q, () => "空快取重譯") }),
+    });
+    assert.strictEqual(emptyClear.requests.length, 1);
+    assert.ok(
+      emptyClear.logs.some((l) => l.includes("clearCache one-shot cleared 0 cached translation(s)")),
+      emptyClear.logs.join("\n"),
+    );
+    assert.strictEqual(emptyClear.notifications.length, 1);
+    assert.ok(emptyClear.notifications[0].includes("翻譯快取已是空的"), emptyClear.notifications[0]);
+
+    // Loon native boolean switches: on clears once, staying on hits cache, off re-arms, on clears again.
+    const loonStore = {};
+    const translateAs = (label) => (req, q) => ({
+      status: 200,
+      body: defaultGoogleBody(req.provider, q, () => label),
+    });
+    const loonOn = await runScript({
+      loon: true,
+      store: loonStore,
+      body: song,
+      argument: { showModel: "true", cache: true, clearCache: true },
+      translateHandler: translateAs("Loon第一次"),
+    });
+    assert.strictEqual(loonOn.requests.length, 1);
+    assert.ok(loonStore.spotify_lyrics_cache_v1.includes("Loon第一次"));
+    const loonStillOn = await runScript({
+      loon: true,
+      store: loonStore,
+      body: song,
+      argument: { showModel: "true", cache: true, clearCache: true },
+    });
+    assert.strictEqual(loonStillOn.requests.length, 0);
+    assert.strictEqual(loonStillOn.notifications.length, 0);
+    const loonOff = await runScript({
+      loon: true,
+      store: loonStore,
+      body: song,
+      argument: { showModel: "true", cache: true, clearCache: false },
+    });
+    assert.strictEqual(loonOff.requests.length, 0);
+    assert.strictEqual(loonStore.spotify_lyrics_clear_cache_state_v1, "");
+    const loonAgain = await runScript({
+      loon: true,
+      store: loonStore,
+      body: song,
+      argument: { showModel: "true", cache: true, clearCache: true },
+      translateHandler: translateAs("Loon第二次"),
+    });
+    assert.strictEqual(loonAgain.requests.length, 1);
+    assert.strictEqual(loonAgain.notifications.length, 1);
+    assert.ok(loonStore.spotify_lyrics_cache_v1.includes("Loon第二次"));
+
+    // Quantumult X $prefs: spotify_lyrics_clear_cache=true clears once; false re-arms.
+    const qxStore = {};
+    await runScript({ quanX: true, store: qxStore, body: song });
+    assert.ok(qxStore.spotify_lyrics_cache_v1);
+    qxStore.spotify_lyrics_clear_cache = "true";
+    const qxClear = await runScript({
+      quanX: true,
+      store: qxStore,
+      body: song,
+      translateHandler: translateAs("QX清除重譯"),
+    });
+    assert.strictEqual(qxClear.requests.length, 1);
+    assert.strictEqual(qxClear.notifications.length, 1);
+    assert.ok(qxStore.spotify_lyrics_cache_v1.includes("QX清除重譯"));
+    assert.strictEqual(qxStore.spotify_lyrics_clear_cache_state_v1, "true");
+    const qxHit = await runScript({ quanX: true, store: qxStore, body: song });
+    assert.strictEqual(qxHit.requests.length, 0);
+    qxStore.spotify_lyrics_clear_cache = "false";
+    const qxOff = await runScript({ quanX: true, store: qxStore, body: song });
+    assert.strictEqual(qxOff.requests.length, 0);
+    assert.strictEqual(qxStore.spotify_lyrics_clear_cache_state_v1, "");
+    qxStore.spotify_lyrics_clear_cache = "true";
+    const qxAgain = await runScript({
+      quanX: true,
+      store: qxStore,
+      body: song,
+      translateHandler: translateAs("QX再次清除"),
+    });
+    assert.strictEqual(qxAgain.requests.length, 1);
+    assert.ok(qxStore.spotify_lyrics_cache_v1.includes("QX再次清除"));
   });
 
   await test("showModel badge marks first translated line only, tracks cache provenance, and works in JSON mode", async () => {

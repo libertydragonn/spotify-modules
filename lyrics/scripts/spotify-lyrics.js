@@ -20,6 +20,10 @@
  * - Optional showModel flag appends a compact model badge (e.g. 〔Gemini Helium〕) to the first
  *   translated lyric line only (no duplication on repeated lines or preview_lines). Optional cache
  *   flag (default true; false disables and clears spotify_lyrics_cache_v1).
+ * - Optional clearCache action clears spotify_lyrics_cache_v1 once without disabling caching: the
+ *   action fires when its value (true/false switch or a custom token) differs from the last consumed
+ *   value, so turning it back off re-arms it and leaving it on never wipes cache on every song.
+ *   Clearing only touches the translation cache; provider preference and AI cooldown state stay intact.
  * - Multi-endpoint Google Translate fallback chain preferring full-song context first
  *   (single-shot POST on android-at; compact parallel GET batches otherwise), explicit sl=<sourceLang>
  *   (smart Latin fallback for ja/ko), official alternatives reuse (embed official zh-Hant directly
@@ -103,6 +107,8 @@ const OPENROUTER_MODEL_RE = /^[A-Za-z0-9._:/-]+$/;
 const CF_ACCOUNT_ID_RE = /^[a-fA-F0-9]{16,64}$/;
 const CF_MODEL_RE = /^@[A-Za-z0-9._/-]+$/;
 const CACHE_STORE_KEY = "spotify_lyrics_cache_v1";
+const CLEAR_CACHE_STORE_KEY = "spotify_lyrics_clear_cache";
+const CLEAR_CACHE_STATE_KEY = "spotify_lyrics_clear_cache_state_v1";
 const CACHE_MAX_ENTRIES = 48;
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const DEFAULT_BATCH_LIMITS = { maxBatchChars: 1200, maxBatchLines: 30, maxEncodedQ: 1800 };
@@ -683,6 +689,18 @@ function resolveCacheEnabled() {
   return resolveBoolSetting("cache", "spotify_lyrics_cache", DEFAULT_CACHE);
 }
 
+function resolveClearCacheToken() {
+  const fromArg = readRawArgument("clearCache");
+  const raw = fromArg !== "" ? fromArg : readStore(CLEAR_CACHE_STORE_KEY) || "";
+  const val = stripOuterQuotes(String(raw || "")).trim();
+  if (!val) return "";
+  if (/^\{\{\{.*\}\}\}$/.test(val) || /^\$\{.*\}$/.test(val) || /^<.*>$/.test(val)) return "";
+  const boolVal = parseBoolValue(val);
+  if (boolVal === false) return "";
+  if (boolVal === true) return "true";
+  return val.length > 64 ? val.slice(0, 64) : val;
+}
+
 function resolveAiConfig() {
   const rawGeminiModel = readConfigSecret("geminiModel", "spotify_lyrics_gemini_model");
   const rawVercelModel = readConfigSecret("vercelModel", "spotify_lyrics_vercel_model");
@@ -1221,7 +1239,28 @@ function writeLyricsCache(cacheKey, uniqueLines, transMap, now, providerName) {
 
 function clearLyricsCacheIfPresent() {
   const existing = readStore(CACHE_STORE_KEY);
-  if (existing) writeStore(CACHE_STORE_KEY, "");
+  if (!existing) return 0;
+  let count = 0;
+  try {
+    const parsed = JSON.parse(existing);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) count = Object.keys(parsed).length;
+  } catch (e) {
+    count = 1;
+  }
+  writeStore(CACHE_STORE_KEY, "");
+  return count;
+}
+
+function notifyLyricsCacheCleared(count) {
+  try {
+    if (typeof $notification !== "undefined" && $notification && typeof $notification.post === "function") {
+      $notification.post(
+        "Spotify 歌詞翻譯",
+        count > 0 ? "已清除 " + count + " 筆翻譯快取" : "翻譯快取已是空的",
+        "下一首外語歌將重新翻譯並寫入新快取。",
+      );
+    }
+  } catch (e) {}
 }
 
 function mapJoinedOrPairs(joined, pairs, batch, transMap) {
@@ -2483,6 +2522,16 @@ async function main() {
   const mode = resolveMode();
   const showModel = resolveShowModel();
   const cacheEnabled = resolveCacheEnabled();
+  const clearCacheToken = resolveClearCacheToken();
+  const consumedClearCacheToken = String(readStore(CLEAR_CACHE_STATE_KEY) || "").trim();
+  if (!clearCacheToken) {
+    if (consumedClearCacheToken) writeStore(CLEAR_CACHE_STATE_KEY, "");
+  } else if (clearCacheToken !== consumedClearCacheToken) {
+    const clearedCount = clearLyricsCacheIfPresent();
+    writeStore(CLEAR_CACHE_STATE_KEY, clearCacheToken);
+    console.log("spotify-lyrics: clearCache one-shot cleared " + clearedCount + " cached translation(s)");
+    notifyLyricsCacheCleared(clearedCount);
+  }
   if (!cacheEnabled) clearLyricsCacheIfPresent();
   const aiConfig = resolveAiConfig();
   lastAiConfig = aiConfig;

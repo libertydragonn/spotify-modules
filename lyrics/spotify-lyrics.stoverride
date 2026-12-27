@@ -1,5 +1,5 @@
 name: Spotify 歌詞翻譯（Google / AI）
-desc: 必須開啟 MITM HTTPS 解密（並安裝信任 CA 憑證）與可連線 Google 的代理節點才能使用。預設免 Key 使用 Google 翻譯；選填 API Key 後依序啟用 Google Gemini（gemini-helium → gemini-4-hydrogen → gemini-3.5-flash-lite → gemini-3.1-flash-lite）→ Vercel AI Gateway（預設品質優先平價免費層：deepseek/deepseek-v4.1-flash-1214 → google/gemini-2.5-flash-lite → openai/gpt-5-nano → openai/gpt-4.1-nano）→ OpenRouter（openrouter/free）→ Cloudflare Workers AI，各供應商皆有獨立開關（useGemini / useVercel / useOpenrouter / useCloudflare）可暫停使用而不需刪掉 Key，失敗自動退回 Google 翻譯。
+desc: 必須開啟 MITM HTTPS 解密（並安裝信任 CA 憑證）與可連線 Google 的代理節點才能使用。預設免 Key 使用 Google 翻譯；選填 API Key 後依序啟用 Google Gemini（gemini-helium → gemini-4-hydrogen → gemini-3.5-flash-lite → gemini-3.1-flash-lite）→ Vercel AI Gateway（預設品質優先平價免費層：deepseek/deepseek-v4.1-flash-1214 → google/gemini-2.5-flash-lite → openai/gpt-5-nano → openai/gpt-4.1-nano）→ OpenRouter（openrouter/free）→ Cloudflare Workers AI；argument 的 clearCache=true（或新的任意字串）可一次性清除已翻譯歌詞快取（不關閉快取，要再清一次請改為另一個新字串或先設 false 並播一首歌後再設 true）；各供應商皆有獨立開關（useGemini / useVercel / useOpenrouter / useCloudflare）可暫停使用而不需刪掉 Key，失敗自動退回 Google 翻譯。
 
 http:
   mitm:
@@ -14,7 +14,7 @@ http:
       require-body: true
       binary-mode: true
       timeout: 18
-      argument: lang=zh-TW&mode=bilingual&showModel=true&cache=true&useGemini=true&geminiKey=&useVercel=true&vercelKey=&vercelModel=&useOpenrouter=true&openrouterKey=&useCloudflare=true&cfAccountId=&cfToken=
+      argument: lang=zh-TW&mode=bilingual&showModel=true&cache=true&clearCache=false&useGemini=true&geminiKey=&useVercel=true&vercelKey=&vercelModel=&useOpenrouter=true&openrouterKey=&useCloudflare=true&cfAccountId=&cfToken=
 
 script-providers:
   spotify_lyrics_translate:
