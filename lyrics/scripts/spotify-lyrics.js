@@ -25,6 +25,9 @@
  *   have no explicit model, skips Google simple->traditional official-alt conversion and the final Google
  *   Translate fallback, passing through original lyrics on failure. AI cache entries produced by models
  *   outside the current explicit selection are ignored.
+ * - AI cooldown state persists the last sanitized failure reason so later songs log
+ *   "cooldown (last error: ...)" instead of a bare "cooldown". One-shot resetAi clears AI cooldowns and
+ *   last errors without touching the translation cache, keys, or provider preference.
  * - Optional showModel flag appends a compact model badge (e.g. 〔Gemini Helium〕) to the first
  *   translated lyric line only (no duplication on repeated lines or preview_lines). Optional cache
  *   flag (default true; false disables and clears spotify_lyrics_cache_v1).
@@ -85,6 +88,8 @@ const AI_GOOGLE_RESERVE_MS = 2000;
 const AI_HEAVY_GEMINI_REQ_MS = 4000;
 const AI_REQ_MS = 5000;
 const AI_EXTENDED_REQ_MS = 7000;
+const AI_GROK_REQ_MS = 10000;
+const AI_CF_REQ_MS = 10000;
 const AI_TIER_RESERVE_MS = 2500;
 const AI_TIER_RESERVE_4_MS = 2000;
 const AI_TIER_RESERVE_6_MS = 1600;
@@ -124,6 +129,8 @@ const CF_MODEL_RE = /^@[A-Za-z0-9._/-]+$/;
 const CACHE_STORE_KEY = "spotify_lyrics_cache_v1";
 const CLEAR_CACHE_STORE_KEY = "spotify_lyrics_clear_cache";
 const CLEAR_CACHE_STATE_KEY = "spotify_lyrics_clear_cache_state_v1";
+const RESET_AI_STORE_KEY = "spotify_lyrics_reset_ai";
+const RESET_AI_STATE_KEY = "spotify_lyrics_reset_ai_state_v1";
 const CACHE_MAX_ENTRIES = 48;
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const DEFAULT_BATCH_LIMITS = { maxBatchChars: 1200, maxBatchLines: 30, maxEncodedQ: 1800 };
@@ -704,9 +711,9 @@ function resolveCacheEnabled() {
   return resolveBoolSetting("cache", "spotify_lyrics_cache", DEFAULT_CACHE);
 }
 
-function resolveClearCacheToken() {
-  const fromArg = readRawArgument("clearCache");
-  const raw = fromArg !== "" ? fromArg : readStore(CLEAR_CACHE_STORE_KEY) || "";
+function resolveOneShotToken(argName, storeKey) {
+  const fromArg = readRawArgument(argName);
+  const raw = fromArg !== "" ? fromArg : readStore(storeKey) || "";
   const val = stripOuterQuotes(String(raw || "")).trim();
   if (!val) return "";
   if (/^\{\{\{.*\}\}\}$/.test(val) || /^\$\{.*\}$/.test(val) || /^<.*>$/.test(val)) return "";
@@ -714,6 +721,14 @@ function resolveClearCacheToken() {
   if (boolVal === false) return "";
   if (boolVal === true) return "true";
   return val.length > 64 ? val.slice(0, 64) : val;
+}
+
+function resolveClearCacheToken() {
+  return resolveOneShotToken("clearCache", CLEAR_CACHE_STORE_KEY);
+}
+
+function resolveResetAiToken() {
+  return resolveOneShotToken("resetAi", RESET_AI_STORE_KEY);
 }
 
 function resolveAiConfig() {
@@ -1204,16 +1219,22 @@ function saveProviderState(state) {
 }
 
 function loadAiState(now) {
-  const state = { cooldowns: {} };
+  const state = { cooldowns: {}, errors: {} };
   const raw = readStore(AI_STATE_STORE_KEY);
   if (!raw) return state;
   try {
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === "object" && parsed.cooldowns && typeof parsed.cooldowns === "object") {
       const keys = Object.keys(parsed.cooldowns);
+      const savedErrors = parsed.errors && typeof parsed.errors === "object" ? parsed.errors : {};
       for (let i = 0; i < keys.length; i++) {
         const exp = parsed.cooldowns[keys[i]];
-        if (typeof exp === "number" && exp > now) state.cooldowns[keys[i]] = exp;
+        if (typeof exp === "number" && exp > now) {
+          state.cooldowns[keys[i]] = exp;
+          if (typeof savedErrors[keys[i]] === "string" && savedErrors[keys[i]]) {
+            state.errors[keys[i]] = savedErrors[keys[i]].slice(0, 200);
+          }
+        }
       }
     }
   } catch (e) {}
@@ -1222,9 +1243,17 @@ function loadAiState(now) {
 
 function saveAiState(state) {
   const cooldowns = state.cooldowns || {};
+  const rawErrors = state.errors || {};
+  const errors = {};
+  const keys = Object.keys(cooldowns);
+  for (let i = 0; i < keys.length; i++) {
+    if (typeof rawErrors[keys[i]] === "string" && rawErrors[keys[i]]) {
+      errors[keys[i]] = rawErrors[keys[i]].slice(0, 200);
+    }
+  }
   const existing = readStore(AI_STATE_STORE_KEY);
-  if (!existing && Object.keys(cooldowns).length === 0) return;
-  const next = JSON.stringify({ cooldowns });
+  if (!existing && keys.length === 0 && Object.keys(errors).length === 0) return;
+  const next = JSON.stringify(Object.keys(errors).length > 0 ? { cooldowns, errors } : { cooldowns });
   if (existing === next) return;
   writeStore(AI_STATE_STORE_KEY, next);
 }
@@ -1351,6 +1380,14 @@ function notifyLyricsCacheCleared(count) {
         count > 0 ? "已清除 " + count + " 筆翻譯快取" : "翻譯快取已是空的",
         "下一首外語歌將重新翻譯並寫入新快取。",
       );
+    }
+  } catch (e) {}
+}
+
+function notifyAiStateReset() {
+  try {
+    if (typeof $notification !== "undefined" && $notification && typeof $notification.post === "function") {
+      $notification.post("Spotify 歌詞翻譯", "已重置 AI 冷卻狀態", "下一首外語歌會重新嘗試所選模型。");
     }
   } catch (e) {}
 }
@@ -2038,7 +2075,9 @@ function isHeavyGeminiModel(provider) {
 
 function getAiRequestTimeoutMs(provider) {
   if (isHeavyGeminiModel(provider)) return AI_HEAVY_GEMINI_REQ_MS;
-  if (provider && (provider.type === "deepseek" || provider.type === "grok")) return AI_EXTENDED_REQ_MS;
+  if (provider && provider.type === "deepseek") return AI_EXTENDED_REQ_MS;
+  if (provider && provider.type === "grok") return AI_GROK_REQ_MS;
+  if (provider && provider.type === "cloudflare") return AI_CF_REQ_MS;
   if (provider && provider.type === "vercel" && /^deepseek\/deepseek-v4\.1-flash(?:$|-)/i.test(provider.model || "")) {
     return AI_EXTENDED_REQ_MS;
   }
@@ -2348,7 +2387,8 @@ async function translateLinesWithAi(
     const nowCheck = Date.now();
     const exp = aiState.cooldowns[provider.name];
     if (typeof exp === "number" && exp > nowCheck) {
-      failures.push(provider.name + ": cooldown");
+      const lastErr = aiState.errors && aiState.errors[provider.name];
+      failures.push(provider.name + ": cooldown" + (lastErr ? " (last error: " + lastErr + ")" : ""));
       continue;
     }
     if (aiDeadline - nowCheck < MIN_REMAINING_MS) {
@@ -2371,6 +2411,7 @@ async function translateLinesWithAi(
         mergeMap(chunkMap, providerMap);
       }
       delete aiState.cooldowns[provider.name];
+      if (aiState.errors) delete aiState.errors[provider.name];
       saveAiState(aiState);
       let complete = true;
       let changed = false;
@@ -2402,6 +2443,7 @@ async function translateLinesWithAi(
           for (let j = 0; j < aiProviders.length; j++) {
             if (aiProviders[j].type === provider.type) {
               aiState.cooldowns[aiProviders[j].name] = cdUntil;
+              aiState.errors[aiProviders[j].name] = msg.slice(0, 200);
             }
           }
           skippedGroups[provider.type] = true;
@@ -2416,6 +2458,7 @@ async function translateLinesWithAi(
                   ? AI_COOLDOWN_MS
                   : AI_ERR_COOLDOWN_MS;
           aiState.cooldowns[provider.name] = Date.now() + cd;
+          aiState.errors[provider.name] = msg.slice(0, 200);
         }
         saveAiState(aiState);
       }
@@ -2771,6 +2814,16 @@ async function main() {
     writeStore(CLEAR_CACHE_STATE_KEY, clearCacheToken);
     console.log("spotify-lyrics: clearCache one-shot cleared " + clearedCount + " cached translation(s)");
     notifyLyricsCacheCleared(clearedCount);
+  }
+  const resetAiToken = resolveResetAiToken();
+  const consumedResetAiToken = String(readStore(RESET_AI_STATE_KEY) || "").trim();
+  if (!resetAiToken) {
+    if (consumedResetAiToken) writeStore(RESET_AI_STATE_KEY, "");
+  } else if (resetAiToken !== consumedResetAiToken) {
+    if (readStore(AI_STATE_STORE_KEY)) writeStore(AI_STATE_STORE_KEY, "");
+    writeStore(RESET_AI_STATE_KEY, resetAiToken);
+    console.log("spotify-lyrics: resetAi one-shot cleared AI cooldown state");
+    notifyAiStateReset();
   }
   if (!cacheEnabled) clearLyricsCacheIfPresent();
   const aiConfig = resolveAiConfig();

@@ -2508,6 +2508,93 @@ async function runTests() {
     assert.ok(qxStore.spotify_lyrics_cache_v1.includes("QX再次清除"));
   });
 
+  await test("AI cooldown state persists last error reason and resetAi one-shot clears cooldowns without requiring a reinstall", async () => {
+    const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "Cooldown reason")] });
+    const store = {};
+    const grokSecret = "xai-COOLDOWN_SECRET";
+    const baseArg = { showModel: "true", cache: "false", grokKey: grokSecret, grokModel: "grok-4.7" };
+    let grokCalls = 0;
+    const handler = (req, q) => {
+      if (req.provider === "grok") {
+        grokCalls++;
+        if (grokCalls === 1) {
+          return {
+            status: 401,
+            body: JSON.stringify({ error: { message: "Invalid API key " + grokSecret } }),
+          };
+        }
+        return grokResponse('{"t":["重置後Grok成功"]}');
+      }
+      return { status: 200, body: defaultGoogleBody(req.provider, q, () => "第一次降級") };
+    };
+
+    const first = await runScript({ store, body: song, argument: baseArg, translateHandler: handler });
+    assert.deepStrictEqual(first.requests.map((r) => r.provider), ["grok", "android-at"]);
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(first.result.body)).lines[0].words,
+      "Cooldown reason\n第一次降級  〔Google 翻譯〕",
+    );
+    const saved1 = JSON.parse(store.spotify_lyrics_ai_state_v1);
+    assert.ok(saved1.cooldowns["grok:grok-4.7"] > Date.now() + 5 * 60 * 1000);
+    assert.ok(saved1.errors["grok:grok-4.7"].includes("HTTP 401"), saved1.errors["grok:grok-4.7"]);
+    assert.ok(saved1.errors["grok:grok-4.7"].includes("[redacted]"), saved1.errors["grok:grok-4.7"]);
+    assert.ok(!saved1.errors["grok:grok-4.7"].includes(grokSecret));
+    assert.ok(!JSON.stringify(store).includes(grokSecret));
+
+    // Next song skips the cooled-down provider but now reports WHY it is cooling down.
+    const second = await runScript({ store, body: song, argument: baseArg, translateHandler: handler });
+    assert.strictEqual(grokCalls, 1);
+    assert.deepStrictEqual(second.requests.map((r) => r.provider), ["android-at"]);
+    assert.ok(
+      second.logs.some((l) => l.includes("grok:grok-4.7: cooldown (last error:") && l.includes("HTTP 401")),
+      second.logs.join("\n"),
+    );
+    assert.ok(!second.logs.join("\n").includes(grokSecret));
+
+    // resetAi=true clears the cooldown state before this request, so Grok is attempted again immediately.
+    const third = await runScript({
+      store,
+      body: song,
+      argument: Object.assign({}, baseArg, { resetAi: "true" }),
+      translateHandler: handler,
+    });
+    assert.strictEqual(grokCalls, 2);
+    assert.deepStrictEqual(third.requests.map((r) => r.provider), ["grok"]);
+    assert.ok(third.logs.some((l) => l.includes("resetAi one-shot cleared AI cooldown state")));
+    assert.strictEqual(third.notifications.length, 1);
+    assert.ok(third.notifications[0].includes("已重置 AI 冷卻狀態"));
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(third.result.body)).lines[0].words,
+      "Cooldown reason\n重置後Grok成功  〔Grok grok-4.7〕",
+    );
+    assert.strictEqual(store.spotify_lyrics_ai_state_v1, "");
+    assert.strictEqual(store.spotify_lyrics_reset_ai_state_v1, "true");
+
+    // Cloudflare gets a full 10s single-provider request budget instead of the old 5s cap.
+    const cfSong = makeColorLyrics({ language: "en", lines: [makeLine(0, "Cloudflare slow")] });
+    let cfTimeout = null;
+    const cfRes = await runScript({
+      loon: true,
+      store: {},
+      body: cfSong,
+      argument: { cfAccountId: "0123456789abcdef0123456789abcdef", cfToken: "cf_TIMEOUT" },
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "cloudflare");
+        cfTimeout = req.timeout;
+        return {
+          status: 200,
+          body: JSON.stringify({ choices: [{ message: { content: '{"t":["CF慢但成功"]}' } }] }),
+        };
+      },
+    });
+    assert.strictEqual(cfTimeout, 10000);
+    assert.deepStrictEqual(cfRes.requests.map((r) => r.provider), ["cloudflare"]);
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(cfRes.result.body)).lines[0].words,
+      "Cloudflare slow\nCF慢但成功",
+    );
+  });
+
   await test("showModel badge marks first translated line only, tracks cache provenance, and works in JSON mode", async () => {
     const store = {};
     const songProto = makeColorLyrics({
@@ -3295,6 +3382,7 @@ async function runTests() {
 
     // Vercel deepseek/deepseek-v4.1-flash-1214 failing must NOT try Vercel's gemini-2.5-flash-lite / gpt nano defaults.
     const rV = await runScript({
+      loon: true,
       store: {},
       body: song,
       argument: {
@@ -3304,6 +3392,7 @@ async function runTests() {
       },
       translateHandler: (req, q) => {
         if (req.provider === "vercel") {
+          assert.strictEqual(req.timeout, 7000);
           assert.strictEqual(JSON.parse(req.body).model, "deepseek/deepseek-v4.1-flash-1214");
           return { status: 429, body: JSON.stringify({ error: { message: "rate limited" } }) };
         }
@@ -3351,11 +3440,13 @@ async function runTests() {
 
     // Grok explicit grok-4.7 failing must NOT try grok-4.3.
     const rK = await runScript({
+      loon: true,
       store: {},
       body: song,
       argument: { showModel: "true", grokKey: "xai-SINGLE", grokModel: "grok-4.7" },
       translateHandler: (req, q) => {
         if (req.provider === "grok") {
+          assert.strictEqual(req.timeout, 10000);
           assert.strictEqual(JSON.parse(req.body).model, "grok-4.7");
           return { status: 429, body: JSON.stringify({ error: { message: "busy" } }) };
         }
@@ -4008,7 +4099,7 @@ async function runTests() {
           return { status: 401, body: JSON.stringify({ error: { message: "Authentication Fails" } }) };
         }
         if (req.provider === "grok") {
-          assert.strictEqual(req.timeout, 7000);
+          assert.strictEqual(req.timeout, 7700);
           assert.strictEqual(JSON.parse(req.body).model, "grok-4.3");
           return { status: 403, body: JSON.stringify({ error: { message: "Access denied" } }) };
         }
