@@ -19,6 +19,12 @@
  *     5. OpenRouter free (useOpenrouter + openrouterKey): openrouter/free
  *     6. Cloudflare Workers AI free (useCloudflare + cfAccountId + cfToken): @cf/meta/llama-3.3-70b-instruct-fp8-fast
  *     7. Free Google Translate fallback: android-at POST -> ios-it -> dict-chrome-ex -> gtx
+ * - Model selection is strict per provider: setting geminiModel/deepseekModel/grokModel/vercelModel/
+ *   openrouterModel/cfModel replaces that provider's default fallback list (no weaker same-provider models
+ *   are appended). Optional strictModel=true uses ONLY explicitly selected models, skips providers that
+ *   have no explicit model, skips Google simple->traditional official-alt conversion and the final Google
+ *   Translate fallback, passing through original lyrics on failure. AI cache entries produced by models
+ *   outside the current explicit selection are ignored.
  * - Optional showModel flag appends a compact model badge (e.g. 〔Gemini Helium〕) to the first
  *   translated lyric line only (no duplication on repeated lines or preview_lines). Optional cache
  *   flag (default true; false disables and clears spotify_lyrics_cache_v1).
@@ -69,6 +75,7 @@ const DEFAULT_LANG = "zh-TW";
 const DEFAULT_MODE = "bilingual";
 const DEFAULT_SHOW_MODEL = false;
 const DEFAULT_CACHE = true;
+const DEFAULT_STRICT_MODEL = false;
 const DEFAULT_USE_AI_PROVIDER = true;
 const LANG_RE = /^[a-z]{2,3}(?:-[A-Za-z]{2,4}){0,2}$/;
 const MAX_TOTAL_MS = 3200;
@@ -717,26 +724,41 @@ function resolveAiConfig() {
   const rawOpenRouterModel = readConfigSecret("openrouterModel", "spotify_lyrics_openrouter_model");
   const rawCfAccountId = readConfigSecret("cfAccountId", "spotify_lyrics_cf_account_id");
   const rawCfModel = readConfigSecret("cfModel", "spotify_lyrics_cf_model");
+  const geminiModel = GEMINI_MODEL_RE.test(rawGeminiModel) ? rawGeminiModel : "";
+  const deepseekModel = DEEPSEEK_MODEL_RE.test(rawDeepseekModel) ? rawDeepseekModel : "";
+  const grokModel = GROK_MODEL_RE.test(rawGrokModel) ? rawGrokModel : "";
+  const vercelModel = VERCEL_MODEL_RE.test(rawVercelModel) ? rawVercelModel : "";
+  const openrouterModelExplicit = OPENROUTER_MODEL_RE.test(rawOpenRouterModel);
+  const cfModelExplicit = CF_MODEL_RE.test(rawCfModel);
+  const hasExplicitModel = Boolean(
+    geminiModel || deepseekModel || grokModel || vercelModel || openrouterModelExplicit || cfModelExplicit,
+  );
+  const strictModelRequested = resolveBoolSetting("strictModel", "spotify_lyrics_strict_model", DEFAULT_STRICT_MODEL);
   return {
     useGemini: resolveBoolSetting("useGemini", "spotify_lyrics_use_gemini", DEFAULT_USE_AI_PROVIDER),
     geminiKey: readConfigSecret("geminiKey", "spotify_lyrics_gemini_key"),
-    geminiModel: GEMINI_MODEL_RE.test(rawGeminiModel) ? rawGeminiModel : "",
+    geminiModel: geminiModel,
     useDeepseek: resolveBoolSetting("useDeepseek", "spotify_lyrics_use_deepseek", DEFAULT_USE_AI_PROVIDER),
     deepseekKey: readConfigSecret("deepseekKey", "spotify_lyrics_deepseek_key"),
-    deepseekModel: DEEPSEEK_MODEL_RE.test(rawDeepseekModel) ? rawDeepseekModel : "",
+    deepseekModel: deepseekModel,
     useGrok: resolveBoolSetting("useGrok", "spotify_lyrics_use_grok", DEFAULT_USE_AI_PROVIDER),
     grokKey: readConfigSecret("grokKey", "spotify_lyrics_grok_key"),
-    grokModel: GROK_MODEL_RE.test(rawGrokModel) ? rawGrokModel : "",
+    grokModel: grokModel,
     useVercel: resolveBoolSetting("useVercel", "spotify_lyrics_use_vercel", DEFAULT_USE_AI_PROVIDER),
     vercelKey: readConfigSecret("vercelKey", "spotify_lyrics_vercel_key"),
-    vercelModel: VERCEL_MODEL_RE.test(rawVercelModel) ? rawVercelModel : "",
+    vercelModel: vercelModel,
     useOpenrouter: resolveBoolSetting("useOpenrouter", "spotify_lyrics_use_openrouter", DEFAULT_USE_AI_PROVIDER),
     openrouterKey: readConfigSecret("openrouterKey", "spotify_lyrics_openrouter_key"),
-    openrouterModel: OPENROUTER_MODEL_RE.test(rawOpenRouterModel) ? rawOpenRouterModel : DEFAULT_OPENROUTER_MODEL,
+    openrouterModel: openrouterModelExplicit ? rawOpenRouterModel : DEFAULT_OPENROUTER_MODEL,
+    openrouterModelExplicit: openrouterModelExplicit,
     useCloudflare: resolveBoolSetting("useCloudflare", "spotify_lyrics_use_cloudflare", DEFAULT_USE_AI_PROVIDER),
     cfAccountId: CF_ACCOUNT_ID_RE.test(rawCfAccountId) ? rawCfAccountId : "",
     cfToken: readConfigSecret("cfToken", "spotify_lyrics_cf_token"),
-    cfModel: CF_MODEL_RE.test(rawCfModel) ? rawCfModel : DEFAULT_CF_MODEL,
+    cfModel: cfModelExplicit ? rawCfModel : DEFAULT_CF_MODEL,
+    cfModelExplicit: cfModelExplicit,
+    hasExplicitModel: hasExplicitModel,
+    strictModelRequested: strictModelRequested,
+    strictModel: strictModelRequested && hasExplicitModel,
   };
 }
 
@@ -771,6 +793,29 @@ function collectAiConfigWarnings(aiConfig) {
       warnings.push(argName + " contains whitespace");
     }
   }
+  const modelFields = [
+    ["geminiModel", "spotify_lyrics_gemini_model", GEMINI_MODEL_RE, "e.g. gemini-helium"],
+    ["deepseekModel", "spotify_lyrics_deepseek_model", DEEPSEEK_MODEL_RE, "e.g. deepseek-v4-pro"],
+    ["grokModel", "spotify_lyrics_grok_model", GROK_MODEL_RE, "e.g. grok-4.7"],
+    [
+      "vercelModel",
+      "spotify_lyrics_vercel_model",
+      VERCEL_MODEL_RE,
+      "expected creator/model, e.g. deepseek/deepseek-v4.1-flash-1214",
+    ],
+    ["openrouterModel", "spotify_lyrics_openrouter_model", OPENROUTER_MODEL_RE, "e.g. openrouter/free"],
+    ["cfModel", "spotify_lyrics_cf_model", CF_MODEL_RE, "e.g. @cf/meta/llama-3.3-70b-instruct-fp8-fast"],
+  ];
+  for (let i = 0; i < modelFields.length; i++) {
+    const argName = modelFields[i][0];
+    const raw = stripOuterQuotes(readUnfilteredConfigValue(argName, modelFields[i][1]));
+    if (!raw) continue;
+    if (/^\{\{\{.*\}\}\}$/.test(raw) || /^\$\{.*\}$/.test(raw) || /^<.*>$/.test(raw)) continue;
+    if (/^(?:null|undefined|none|off|-|auto|default)$/i.test(raw)) continue;
+    if (!modelFields[i][2].test(raw)) {
+      warnings.push(argName + " has invalid model format (" + modelFields[i][3] + ")");
+    }
+  }
   if (
     aiConfig &&
     aiConfig.useVercel !== false &&
@@ -793,60 +838,61 @@ function collectAiConfigWarnings(aiConfig) {
       warnings.push("cloudflare requires both cfAccountId and cfToken");
     }
   }
+  if (aiConfig && aiConfig.strictModelRequested && !aiConfig.hasExplicitModel) {
+    warnings.push(
+      "strictModel=true ignored: set at least one explicit model (geminiModel/deepseekModel/grokModel/vercelModel/openrouterModel/cfModel)",
+    );
+  }
   return warnings;
+}
+
+function resolveProviderModels(explicitModel, defaults, strictModel) {
+  if (explicitModel) return [explicitModel];
+  if (strictModel) return [];
+  return defaults.slice();
 }
 
 function buildAiProviders(aiConfig) {
   const list = [];
   if (!aiConfig) return list;
+  const strictModel = aiConfig.strictModel === true;
   if (aiConfig.useGemini !== false && aiConfig.geminiKey) {
-    const models = [];
-    if (aiConfig.geminiModel) models.push(aiConfig.geminiModel);
-    for (let i = 0; i < DEFAULT_GEMINI_MODELS.length; i++) {
-      if (models.indexOf(DEFAULT_GEMINI_MODELS[i]) === -1) models.push(DEFAULT_GEMINI_MODELS[i]);
-    }
+    const models = resolveProviderModels(aiConfig.geminiModel, DEFAULT_GEMINI_MODELS, strictModel);
     for (let i = 0; i < models.length; i++) {
       list.push({ type: "gemini", name: "gemini:" + models[i], model: models[i] });
     }
   }
   if (aiConfig.useDeepseek !== false && aiConfig.deepseekKey) {
-    const deepseekModels = [];
-    if (aiConfig.deepseekModel) deepseekModels.push(aiConfig.deepseekModel);
-    for (let i = 0; i < DEFAULT_DEEPSEEK_MODELS.length; i++) {
-      if (deepseekModels.indexOf(DEFAULT_DEEPSEEK_MODELS[i]) === -1) deepseekModels.push(DEFAULT_DEEPSEEK_MODELS[i]);
-    }
+    const deepseekModels = resolveProviderModels(aiConfig.deepseekModel, DEFAULT_DEEPSEEK_MODELS, strictModel);
     for (let i = 0; i < deepseekModels.length; i++) {
       list.push({ type: "deepseek", name: "deepseek:" + deepseekModels[i], model: deepseekModels[i] });
     }
   }
   if (aiConfig.useGrok !== false && aiConfig.grokKey) {
-    const grokModels = [];
-    if (aiConfig.grokModel) grokModels.push(aiConfig.grokModel);
-    for (let i = 0; i < DEFAULT_GROK_MODELS.length; i++) {
-      if (grokModels.indexOf(DEFAULT_GROK_MODELS[i]) === -1) grokModels.push(DEFAULT_GROK_MODELS[i]);
-    }
+    const grokModels = resolveProviderModels(aiConfig.grokModel, DEFAULT_GROK_MODELS, strictModel);
     for (let i = 0; i < grokModels.length; i++) {
       list.push({ type: "grok", name: "grok:" + grokModels[i], model: grokModels[i] });
     }
   }
   if (aiConfig.useVercel !== false && aiConfig.vercelKey) {
-    const vercelModels = [];
-    if (aiConfig.vercelModel) vercelModels.push(aiConfig.vercelModel);
-    for (let i = 0; i < DEFAULT_VERCEL_MODELS.length; i++) {
-      if (vercelModels.indexOf(DEFAULT_VERCEL_MODELS[i]) === -1) vercelModels.push(DEFAULT_VERCEL_MODELS[i]);
-    }
+    const vercelModels = resolveProviderModels(aiConfig.vercelModel, DEFAULT_VERCEL_MODELS, strictModel);
     for (let i = 0; i < vercelModels.length; i++) {
       list.push({ type: "vercel", name: "vercel:" + vercelModels[i], model: vercelModels[i] });
     }
   }
-  if (aiConfig.useOpenrouter !== false && aiConfig.openrouterKey) {
+  if (aiConfig.useOpenrouter !== false && aiConfig.openrouterKey && (!strictModel || aiConfig.openrouterModelExplicit)) {
     list.push({
       type: "openrouter",
       name: "openrouter:" + aiConfig.openrouterModel,
       model: aiConfig.openrouterModel,
     });
   }
-  if (aiConfig.useCloudflare !== false && aiConfig.cfAccountId && aiConfig.cfToken) {
+  if (
+    aiConfig.useCloudflare !== false &&
+    aiConfig.cfAccountId &&
+    aiConfig.cfToken &&
+    (!strictModel || aiConfig.cfModelExplicit)
+  ) {
     list.push({
       type: "cloudflare",
       name: "cloudflare:" + aiConfig.cfModel,
@@ -2258,7 +2304,26 @@ async function translateLinesWithAi(
   );
   const cached = useCache ? readLyricsCache(aiCacheKey, uniqueLines, now) : null;
   if (cached) {
-    return { transMap: cached.transMap, providerName: "cache(ai)", cachedBy: cached.by, batchCount: 0 };
+    let cacheProviderAllowed = true;
+    if (aiConfig && aiConfig.hasExplicitModel) {
+      cacheProviderAllowed = false;
+      if (Array.isArray(aiProviders)) {
+        for (let i = 0; i < aiProviders.length; i++) {
+          if (aiProviders[i].name === cached.by) {
+            cacheProviderAllowed = true;
+            break;
+          }
+        }
+      }
+    }
+    if (cacheProviderAllowed) {
+      return { transMap: cached.transMap, providerName: "cache(ai)", cachedBy: cached.by, batchCount: 0 };
+    }
+    console.log(
+      "spotify-lyrics: ignoring cached AI translation by " +
+        (cached.by || "unknown") +
+        " (explicit model selection excludes it)",
+    );
   }
 
   const aiState = loadAiState(now);
@@ -2392,6 +2457,7 @@ async function resolveTranslatedLines(
   cacheEnabled,
 ) {
   const targetCanonical = canonicalLang(targetLang);
+  const strictModel = Boolean(aiConfig && aiConfig.strictModel);
   const altLanguages = (Array.isArray(alternatives) ? alternatives : []).map(function (alt) {
     return alt && alt.language ? String(alt.language) : "";
   });
@@ -2430,7 +2496,12 @@ async function resolveTranslatedLines(
   // Step B (both modes): convert official opposite Chinese script (e.g. zh-Hans -> zh-TW) when available.
   const opp = oppositeChineseSpec(targetCanonical);
   const oppAlt = opp ? findUsableAlternative(alternatives, opp.canonical, originalLines) : null;
-  if (oppAlt) {
+  if (oppAlt && strictModel) {
+    console.log(
+      "spotify-lyrics: strictModel=on, skipping Google conversion of official " + opp.label + " alternative",
+    );
+  }
+  if (oppAlt && !strictModel) {
     const oppUnique = collectUniqueLines(oppAlt.lines);
     if (oppUnique.length > 0 && canTranslateAny(oppUnique)) {
       try {
@@ -2496,14 +2567,35 @@ async function resolveTranslatedLines(
           sourceNote: "",
         };
       }
+      if (strictModel) {
+        console.log(
+          "spotify-lyrics: strictModel=on and AI output was unchanged; keeping original lyrics (no Google Translate fallback)",
+        );
+        return { skip: true, reason: "strictModel: AI output unchanged, no fallback" };
+      }
       console.log("spotify-lyrics: AI fallback to Google Translate (unchanged output)");
     } catch (e) {
+      if (strictModel) {
+        console.log(
+          "spotify-lyrics: strictModel=on and AI failed; keeping original lyrics (no Google Translate fallback) (" +
+            sanitizeLogText(e && e.message ? e.message : e, aiConfig) +
+            ")",
+        );
+        return { skip: true, reason: "strictModel: AI failed, no fallback" };
+      }
       console.log(
         "spotify-lyrics: AI fallback to Google Translate (" +
           sanitizeLogText(e && e.message ? e.message : e, aiConfig) +
           ")",
       );
     }
+  }
+
+  if (strictModel) {
+    console.log(
+      "spotify-lyrics: strictModel=on but no allowed AI provider is available; keeping original lyrics (no Google Translate fallback)",
+    );
+    return { skip: true, reason: "strictModel: no AI provider available, no fallback" };
   }
 
   const translated = await translateLines(unique, sourceLang, googleLang, deadline, cacheEnabled);

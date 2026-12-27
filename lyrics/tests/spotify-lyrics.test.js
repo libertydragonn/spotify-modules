@@ -1870,15 +1870,7 @@ async function runTests() {
     });
     assert.deepStrictEqual(
       rQx.requests.map((r) => r.provider),
-      [
-        "gemini:gemini-3.5-flash-lite",
-        "gemini:gemini-helium",
-        "gemini:gemini-4-hydrogen",
-        "gemini:gemini-3.1-flash-lite",
-        "openrouter",
-        "cloudflare",
-        "android-at",
-      ],
+      ["gemini:gemini-3.5-flash-lite", "openrouter", "cloudflare", "android-at"],
     );
     assert.strictEqual(
       decodeColorLyrics(Buffer.from(rQx.result.bodyBytes)).lines[0].words,
@@ -2914,37 +2906,34 @@ async function runTests() {
       "Vercel song\n自動平價  〔Vercel DeepSeek V4.1 Flash〕",
     );
 
-    // Legacy restricted vercelModel returning 403 cools down ONLY that model and falls through to the quality-first default primary deepseek/deepseek-v4.1-flash-1214
+    // A pinned legacy vercelModel is now single-model: 403 cools down only that model and falls through to Google Translate, never to another Vercel model
     const storeLegacy = {};
     const legacyModels = [];
     const rLegacy = await runScript({
       store: storeLegacy,
       body: song,
       argument: { showModel: "true", vercelKey: secret, vercelModel: "google/gemini-3.5-flash-lite" },
-      translateHandler: (req) => {
-        const m = JSON.parse(req.body).model;
-        legacyModels.push(m);
-        if (m === "google/gemini-3.5-flash-lite") {
+      translateHandler: (req, q) => {
+        if (req.provider === "vercel") {
+          const m = JSON.parse(req.body).model;
+          legacyModels.push(m);
           return {
             status: 403,
             body: JSON.stringify({ error: { message: "RestrictedModelsError for " + secret } }),
           };
         }
-        assert.strictEqual(m, "deepseek/deepseek-v4.1-flash-1214");
-        return {
-          status: 200,
-          body: JSON.stringify({ choices: [{ message: { content: '{"t":["舊模型降級成功"]}' } }] }),
-        };
+        return { status: 200, body: defaultGoogleBody(req.provider, q, () => "舊模型改走Google") };
       },
     });
-    assert.deepStrictEqual(legacyModels, ["google/gemini-3.5-flash-lite", "deepseek/deepseek-v4.1-flash-1214"]);
+    assert.deepStrictEqual(legacyModels, ["google/gemini-3.5-flash-lite"]);
+    assert.deepStrictEqual(rLegacy.requests.map((r) => r.provider), ["vercel", "android-at"]);
     assert.ok(!rLegacy.logs.join("\n").includes(secret));
     const savedLegacy = JSON.parse(storeLegacy.spotify_lyrics_ai_state_v1);
     assert.ok(savedLegacy.cooldowns["vercel:google/gemini-3.5-flash-lite"] > Date.now() + 5 * 60 * 1000);
     assert.strictEqual(savedLegacy.cooldowns["vercel:deepseek/deepseek-v4.1-flash-1214"], undefined);
     assert.strictEqual(
       decodeColorLyrics(Buffer.from(rLegacy.result.body)).lines[0].words,
-      "Vercel song\n舊模型降級成功  〔Vercel DeepSeek V4.1 Flash〕",
+      "Vercel song\n舊模型改走Google  〔Google 翻譯〕",
     );
 
     // Per-model 429 cascades through all default Vercel models: deepseek -> 2.5-flash-lite -> gpt-5-nano -> gpt-4.1-nano
@@ -3183,7 +3172,7 @@ async function runTests() {
     assert.ok(!JSON.stringify(rGrok.store).includes(grokSecret));
     assert.ok(!rGrok.logs.join("\n").includes(grokSecret));
 
-    // DeepSeek model override is tried first; a per-model 429 falls back to the default deepseek-flash.
+    // DeepSeek model override is single-model: only deepseek-v4-pro is used and the badge shows that exact model.
     const triedDS = [];
     const rDSCustom = await runScript({
       store: {},
@@ -3192,23 +3181,20 @@ async function runTests() {
       translateHandler: (req) => {
         const model = JSON.parse(req.body).model;
         triedDS.push(model);
-        if (model === "deepseek-v4-pro") {
-          return { status: 429, body: JSON.stringify({ error: { message: "busy" } }) };
-        }
-        assert.strictEqual(model, "deepseek-flash");
+        assert.strictEqual(model, "deepseek-v4-pro");
         return {
           status: 200,
-          body: JSON.stringify({ choices: [{ message: { content: '{"t":["DS備援"]}' } }] }),
+          body: JSON.stringify({ choices: [{ message: { content: '{"t":["DS自選"]}' } }] }),
         };
       },
     });
-    assert.deepStrictEqual(triedDS, ["deepseek-v4-pro", "deepseek-flash"]);
+    assert.deepStrictEqual(triedDS, ["deepseek-v4-pro"]);
     assert.strictEqual(
       decodeColorLyrics(Buffer.from(rDSCustom.result.body)).lines[0].words,
-      "Official providers\nDS備援  〔DeepSeek V4.1 Flash〕",
+      "Official providers\nDS自選  〔DeepSeek deepseek-v4-pro〕",
     );
 
-    // Grok model override: grok-4.7 uses reasoning effort "low"; a 429 falls back to grok-4.3 with "none".
+    // Grok model override: only grok-4.7 is used, with reasoning effort "low", and the badge shows that exact model.
     const triedGrok = [];
     const rGrokCustom = await runScript({
       store: {},
@@ -3217,19 +3203,15 @@ async function runTests() {
       translateHandler: (req) => {
         const bodyObj = JSON.parse(req.body);
         triedGrok.push(bodyObj.model);
-        if (bodyObj.model === "grok-4.7") {
-          assert.deepStrictEqual(bodyObj.reasoning, { effort: "low" });
-          return { status: 429, body: JSON.stringify({ error: { message: "busy" } }) };
-        }
-        assert.strictEqual(bodyObj.model, "grok-4.3");
-        assert.deepStrictEqual(bodyObj.reasoning, { effort: "none" });
-        return grokResponse('{"t":["Grok備援"]}');
+        assert.strictEqual(bodyObj.model, "grok-4.7");
+        assert.deepStrictEqual(bodyObj.reasoning, { effort: "low" });
+        return grokResponse('{"t":["Grok自選"]}');
       },
     });
-    assert.deepStrictEqual(triedGrok, ["grok-4.7", "grok-4.3"]);
+    assert.deepStrictEqual(triedGrok, ["grok-4.7"]);
     assert.strictEqual(
       decodeColorLyrics(Buffer.from(rGrokCustom.result.body)).lines[0].words,
-      "Official providers\nGrok備援  〔Grok 4.3〕",
+      "Official providers\nGrok自選  〔Grok grok-4.7〕",
     );
 
     // Non-reasoning Grok models omit the reasoning field altogether.
@@ -3246,7 +3228,7 @@ async function runTests() {
     });
     assert.deepStrictEqual(rGrok420.requests.map((r) => r.provider), ["grok"]);
 
-    // DeepSeek group-fatal 401 skips both the custom and fallback DeepSeek models and falls through to Grok.
+    // DeepSeek group-fatal 401 cools down the selected custom model and falls through to Grok (default chain remains intact for providers without an explicit model).
     const triedGroup = [];
     const rDSFatal = await runScript({
       store: {},
@@ -3276,7 +3258,7 @@ async function runTests() {
     );
     const savedDSFatal = JSON.parse(rDSFatal.store.spotify_lyrics_ai_state_v1);
     assert.ok(savedDSFatal.cooldowns["deepseek:deepseek-v4-pro"] > Date.now() + 5 * 60 * 1000);
-    assert.ok(savedDSFatal.cooldowns["deepseek:deepseek-flash"] > Date.now() + 5 * 60 * 1000);
+    assert.strictEqual(savedDSFatal.cooldowns["deepseek:deepseek-flash"], undefined);
     assert.ok(!rDSFatal.logs.join("\n").includes(deepseekSecret));
     assert.ok(rDSFatal.logs.join("\n").includes("[redacted]"), rDSFatal.logs.join("\n"));
 
@@ -3306,6 +3288,293 @@ async function runTests() {
     );
     assert.ok(!rGrokFatal.logs.join("\n").includes(grokSecret));
     assert.ok(rGrokFatal.logs.join("\n").includes("[redacted]"), rGrokFatal.logs.join("\n"));
+  });
+
+  await test("explicit model overrides are single-model: Vercel/Gemini/DeepSeek/Grok never fall back to weaker same-provider models and AI cache from other models is ignored", async () => {
+    const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "No downgrade")] });
+
+    // Vercel deepseek/deepseek-v4.1-flash-1214 failing must NOT try Vercel's gemini-2.5-flash-lite / gpt nano defaults.
+    const rV = await runScript({
+      store: {},
+      body: song,
+      argument: {
+        showModel: "true",
+        vercelKey: "vck_SINGLE",
+        vercelModel: "deepseek/deepseek-v4.1-flash-1214",
+      },
+      translateHandler: (req, q) => {
+        if (req.provider === "vercel") {
+          assert.strictEqual(JSON.parse(req.body).model, "deepseek/deepseek-v4.1-flash-1214");
+          return { status: 429, body: JSON.stringify({ error: { message: "rate limited" } }) };
+        }
+        return { status: 200, body: defaultGoogleBody(req.provider, q, () => "Vercel指定模型失敗後Google") };
+      },
+    });
+    assert.deepStrictEqual(rV.requests.map((r) => r.provider), ["vercel", "android-at"]);
+    assert.ok(rV.logs.some((l) => l.includes("ai=[vercel:deepseek/deepseek-v4.1-flash-1214]")), rV.logs.join("\n"));
+    assert.ok(!rV.logs.join("\n").includes("vercel:google/gemini-2.5-flash-lite"));
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(rV.result.body)).lines[0].words,
+      "No downgrade\nVercel指定模型失敗後Google  〔Google 翻譯〕",
+    );
+
+    // Gemini explicit geminiModel=gemini-helium failing must NOT try 4-hydrogen / 3.5-flash-lite / 3.1-flash-lite.
+    const rG = await runScript({
+      store: {},
+      body: song,
+      argument: { showModel: "true", geminiKey: "AIzaSINGLE", geminiModel: "gemini-helium" },
+      translateHandler: (req, q) => {
+        if (req.provider === "gemini:gemini-helium") {
+          return { status: 429, body: JSON.stringify({ error: { message: "quota" } }) };
+        }
+        return { status: 200, body: defaultGoogleBody(req.provider, q, () => "Gemini指定模型失敗後Google") };
+      },
+    });
+    assert.deepStrictEqual(rG.requests.map((r) => r.provider), ["gemini:gemini-helium", "android-at"]);
+    assert.ok(rG.logs.some((l) => l.includes("ai=[gemini:gemini-helium]")), rG.logs.join("\n"));
+
+    // DeepSeek explicit deepseek-v4-pro failing must NOT try deepseek-flash.
+    const rD = await runScript({
+      store: {},
+      body: song,
+      argument: { showModel: "true", deepseekKey: "sk-ds-SINGLE", deepseekModel: "deepseek-v4-pro" },
+      translateHandler: (req, q) => {
+        if (req.provider === "deepseek") {
+          assert.strictEqual(JSON.parse(req.body).model, "deepseek-v4-pro");
+          return { status: 429, body: JSON.stringify({ error: { message: "busy" } }) };
+        }
+        return { status: 200, body: defaultGoogleBody(req.provider, q, () => "DeepSeek指定模型失敗後Google") };
+      },
+    });
+    assert.deepStrictEqual(rD.requests.map((r) => r.provider), ["deepseek", "android-at"]);
+    assert.ok(rD.logs.some((l) => l.includes("ai=[deepseek:deepseek-v4-pro]")), rD.logs.join("\n"));
+
+    // Grok explicit grok-4.7 failing must NOT try grok-4.3.
+    const rK = await runScript({
+      store: {},
+      body: song,
+      argument: { showModel: "true", grokKey: "xai-SINGLE", grokModel: "grok-4.7" },
+      translateHandler: (req, q) => {
+        if (req.provider === "grok") {
+          assert.strictEqual(JSON.parse(req.body).model, "grok-4.7");
+          return { status: 429, body: JSON.stringify({ error: { message: "busy" } }) };
+        }
+        return { status: 200, body: defaultGoogleBody(req.provider, q, () => "Grok指定模型失敗後Google") };
+      },
+    });
+    assert.deepStrictEqual(rK.requests.map((r) => r.provider), ["grok", "android-at"]);
+    assert.ok(rK.logs.some((l) => l.includes("ai=[grok:grok-4.7]")), rK.logs.join("\n"));
+
+    // Cache from a previously auto-selected model must not be served once an explicit model is chosen.
+    const cacheStore = {};
+    const seed = await runScript({
+      store: cacheStore,
+      body: song,
+      argument: { showModel: "true", geminiKey: "AIzaCACHEOLD" },
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "gemini:gemini-helium");
+        return {
+          status: 200,
+          body: JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify({ t: ["舊Gemini快取"] }) }] } }],
+          }),
+        };
+      },
+    });
+    assert.strictEqual(seed.requests.length, 1);
+
+    const fresh = await runScript({
+      store: cacheStore,
+      body: song,
+      argument: {
+        showModel: "true",
+        vercelKey: "vck_SINGLE",
+        vercelModel: "deepseek/deepseek-v4.1-flash-1214",
+      },
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "vercel");
+        return {
+          status: 200,
+          body: JSON.stringify({ choices: [{ message: { content: '{"t":["新指定模型譯文"]}' } }] }),
+        };
+      },
+    });
+    assert.strictEqual(fresh.requests.length, 1);
+    assert.ok(
+      fresh.logs.some((l) => l.includes("ignoring cached AI translation by gemini:gemini-helium")),
+      fresh.logs.join("\n"),
+    );
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(fresh.result.body)).lines[0].words,
+      "No downgrade\n新指定模型譯文  〔Vercel DeepSeek V4.1 Flash〕",
+    );
+
+    // The same explicit model can reuse its own cache.
+    const hit = await runScript({
+      store: cacheStore,
+      body: song,
+      argument: {
+        showModel: "true",
+        vercelKey: "vck_SINGLE",
+        vercelModel: "deepseek/deepseek-v4.1-flash-1214",
+      },
+    });
+    assert.strictEqual(hit.requests.length, 0);
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(hit.result.body)).lines[0].words,
+      "No downgrade\n新指定模型譯文  〔Vercel DeepSeek V4.1 Flash·快取〕",
+    );
+
+    // Switching to a different explicit model ignores the DeepSeek cache and calls the newly selected model.
+    const switched = await runScript({
+      store: cacheStore,
+      body: song,
+      argument: { showModel: "true", vercelKey: "vck_SINGLE", vercelModel: "openai/gpt-5-nano" },
+      translateHandler: (req) => {
+        assert.strictEqual(JSON.parse(req.body).model, "openai/gpt-5-nano");
+        return {
+          status: 200,
+          body: JSON.stringify({ choices: [{ message: { content: '{"t":["切換模型譯文"]}' } }] }),
+        };
+      },
+    });
+    assert.strictEqual(switched.requests.length, 1);
+    assert.ok(
+      switched.logs.some((l) => l.includes("ignoring cached AI translation by vercel:deepseek/deepseek-v4.1-flash-1214")),
+      switched.logs.join("\n"),
+    );
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(switched.result.body)).lines[0].words,
+      "No downgrade\n切換模型譯文  〔Vercel GPT-5 Nano〕",
+    );
+  });
+
+  await test("strictModel=true allows only explicitly selected models, skips other providers/Google/official zh-Hans conversion, passes through on failure, and warns when no model is selected", async () => {
+    const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "Strict only")] });
+
+    // All providers configured, but only Vercel has an explicit model: only that model may be called.
+    const rAll = await runScript({
+      store: {},
+      body: song,
+      argument: {
+        showModel: "true",
+        strictModel: "true",
+        geminiKey: "AIzaSTRICT",
+        grokKey: "xai-STRICT",
+        vercelKey: "vck_STRICT",
+        vercelModel: "deepseek/deepseek-v4.1-flash-1214",
+        openrouterKey: "sk-or-STRICT",
+        cfAccountId: "0123456789abcdef0123456789abcdef",
+        cfToken: "cf_STRICT",
+      },
+      translateHandler: () => {
+        return { status: 429, body: JSON.stringify({ error: { message: "rate limited" } }) };
+      },
+    });
+    assert.deepStrictEqual(rAll.requests.map((r) => r.provider), ["vercel"]);
+    assert.deepStrictEqual({ ...rAll.result }, {});
+    assert.ok(rAll.logs.some((l) => l.includes("ai=[vercel:deepseek/deepseek-v4.1-flash-1214]")), rAll.logs.join("\n"));
+    assert.ok(rAll.logs.some((l) => l.includes("strictModel=on and AI failed; keeping original lyrics")), rAll.logs.join("\n"));
+
+    // Two explicit models: helium fails fast, then the explicitly selected Vercel DeepSeek succeeds; no default Gemini models.
+    const rTwo = await runScript({
+      store: {},
+      body: song,
+      argument: {
+        showModel: "true",
+        strictModel: "true",
+        geminiKey: "AIzaSTRICT2",
+        geminiModel: "gemini-helium",
+        vercelKey: "vck_STRICT2",
+        vercelModel: "deepseek/deepseek-v4.1-flash-1214",
+      },
+      translateHandler: (req) => {
+        if (req.provider === "gemini:gemini-helium") {
+          return { status: 429, body: JSON.stringify({ error: { message: "quota" } }) };
+        }
+        assert.strictEqual(req.provider, "vercel");
+        assert.strictEqual(JSON.parse(req.body).model, "deepseek/deepseek-v4.1-flash-1214");
+        return {
+          status: 200,
+          body: JSON.stringify({ choices: [{ message: { content: '{"t":["嚴格模式Vercel"]}' } }] }),
+        };
+      },
+    });
+    assert.deepStrictEqual(rTwo.requests.map((r) => r.provider), ["gemini:gemini-helium", "vercel"]);
+    assert.ok(
+      rTwo.logs.some((l) => l.includes("ai=[gemini:gemini-helium,vercel:deepseek/deepseek-v4.1-flash-1214]")),
+      rTwo.logs.join("\n"),
+    );
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(rTwo.result.body)).lines[0].words,
+      "Strict only\n嚴格模式Vercel  〔Vercel DeepSeek V4.1 Flash〕",
+    );
+
+    // Official zh-Hans alternative conversion normally uses Google Translate; strictModel skips it and calls the selected model.
+    const withHans = makeColorLyrics({
+      language: "en",
+      lines: [makeLine(0, "Hello")],
+      alternatives: [makeAlternative("zh-Hans", ["你好"])],
+    });
+    const rHans = await runScript({
+      body: withHans,
+      argument: { showModel: "true", strictModel: "true", geminiKey: "AIzaSTRICT3", geminiModel: "gemini-helium" },
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "gemini:gemini-helium");
+        return {
+          status: 200,
+          body: JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify({ t: ["嚴格模型譯文"] }) }] } }],
+          }),
+        };
+      },
+    });
+    assert.deepStrictEqual(rHans.requests.map((r) => r.provider), ["gemini:gemini-helium"]);
+    assert.ok(rHans.logs.some((l) => l.includes("skipping Google conversion of official zh-Hans alternative")), rHans.logs.join("\n"));
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(rHans.result.body)).lines[0].words,
+      "Hello\n嚴格模型譯文  〔Gemini Helium〕",
+    );
+
+    // strictModel without any explicit model is ignored with a warning; normal default chain still runs.
+    const rIgnored = await runScript({
+      body: song,
+      argument: { showModel: "true", strictModel: "true", geminiKey: "AIzaSTRICT4" },
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "gemini:gemini-helium");
+        return {
+          status: 200,
+          body: JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify({ t: ["忽略嚴格模式"] }) }] } }],
+          }),
+        };
+      },
+    });
+    assert.deepStrictEqual(rIgnored.requests.map((r) => r.provider), ["gemini:gemini-helium"]);
+    assert.ok(
+      rIgnored.logs.some((l) => l.includes("config warning:") && l.includes("strictModel=true ignored")),
+      rIgnored.logs.join("\n"),
+    );
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(rIgnored.result.body)).lines[0].words,
+      "Strict only\n忽略嚴格模式  〔Gemini Helium〕",
+    );
+
+    // Explicit model configured but its key is missing: strict mode must pass through, not call Google Translate or other providers.
+    const rNoKey = await runScript({
+      body: song,
+      argument: {
+        strictModel: "true",
+        vercelModel: "deepseek/deepseek-v4.1-flash-1214",
+        geminiKey: "AIzaUNUSED",
+      },
+    });
+    assert.strictEqual(rNoKey.requests.length, 0);
+    assert.deepStrictEqual({ ...rNoKey.result }, {});
+    assert.ok(
+      rNoKey.logs.some((l) => l.includes("no allowed AI provider is available; keeping original lyrics")),
+      rNoKey.logs.join("\n"),
+    );
   });
 
   await test("per-provider toggles disable providers without deleting keys across string, Loon boolean, QuanX prefs, and placeholders", async () => {
@@ -3540,12 +3809,14 @@ async function runTests() {
         dsSecret +
         "}}}&grokKey=xai BAD " +
         grokSecret +
-        "&useVercel=false&useOpenrouter=false&useCloudflare=false\"",
+        "&vercelModel=deepseek-v4.1-flash-1214&geminiModel=../../evil&useVercel=false&useOpenrouter=false&useCloudflare=false\"",
       translateHandler: (req, q) => ({ status: 200, body: defaultGoogleBody(req.provider, q, () => "僅Google") }),
     });
     const warnLog = res.logs.find((l) => l.includes("config warning:")) || "";
     assert.ok(warnLog.includes("deepseekKey wrapped in {{{...}}}"), warnLog);
     assert.ok(warnLog.includes("grokKey contains whitespace"), warnLog);
+    assert.ok(warnLog.includes("vercelModel has invalid model format"), warnLog);
+    assert.ok(warnLog.includes("geminiModel has invalid model format"), warnLog);
     const allLogs = res.logs.join("\n");
     assert.ok(!allLogs.includes(dsSecret), allLogs);
     assert.ok(!allLogs.includes(grokSecret), allLogs);
