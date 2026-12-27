@@ -3818,6 +3818,147 @@ async function runTests() {
     );
   });
 
+  await test("OpenRouter default uses a free-only models[] fallback chain with reasoning disabled, tracks the served model in badge/cache/logs, and surfaces upstream 429 details", async () => {
+    const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "Fallback please")] });
+    const expectedChain = [
+      "google/gemma-4-26b-a4b-it:free",
+      "nvidia/nemotron-3.5-super-vl:free",
+      "google/gemma-4-31b-it:free",
+      "nvidia/nemotron-3.5-lightning:free",
+      "particle-ai/particle-1:free",
+    ];
+    const baseArg = {
+      showModel: "true",
+      strictModel: "true",
+      useGrok: false,
+      grokKey: "xai-OLD",
+      grokModel: "grok-4.7",
+      openrouterKey: "sk-or-FREE-CHAIN",
+    };
+
+    // Default (openrouterModel blank): primary + free fallbacks are sent, reasoning disabled, full 15s cap.
+    const store = {};
+    const r = await runScript({
+      loon: true,
+      store,
+      body: song,
+      argument: baseArg,
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "openrouter");
+        assert.ok(req.timeout >= 14900 && req.timeout <= 15000, "expected ~15000ms, got " + req.timeout);
+        const bodyObj = JSON.parse(req.body);
+        assert.strictEqual(bodyObj.model, expectedChain[0]);
+        assert.deepStrictEqual(bodyObj.models, expectedChain);
+        assert.ok(bodyObj.models.every((m) => m.endsWith(":free")));
+        assert.deepStrictEqual(bodyObj.reasoning, { enabled: false });
+        // OpenRouter reports the model that actually answered after its own fallback.
+        return {
+          status: 200,
+          body: JSON.stringify({
+            model: "nvidia/nemotron-3.5-super-vl:free",
+            choices: [{ message: { content: '{"t":["免費接替成功"]}' } }],
+          }),
+        };
+      },
+    });
+    assert.deepStrictEqual(r.requests.map((x) => x.provider), ["openrouter"]);
+    assert.ok(
+      r.logs.some((l) => l.includes("OpenRouter free fallback served by nvidia/nemotron-3.5-super-vl:free")),
+      r.logs.join("\n"),
+    );
+    assert.ok(
+      r.logs.some((l) => l.includes("via openrouter:nvidia/nemotron-3.5-super-vl:free")),
+      r.logs.join("\n"),
+    );
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(r.result.body)).lines[0].words,
+      "Fallback please\n免費接替成功  〔OpenRouter Nemotron Super VL〕",
+    );
+
+    // The cache entry is stored under the model that actually answered and is accepted for the free chain.
+    const rCached = await runScript({ loon: true, store, body: song, argument: baseArg });
+    assert.strictEqual(rCached.requests.length, 0);
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(rCached.result.body)).lines[0].words,
+      "Fallback please\n免費接替成功  〔OpenRouter Nemotron Super VL·快取〕",
+    );
+
+    // Explicitly pinning the default primary keeps the free failover chain (so upgrading users are not stuck on 429).
+    const rPinned = await runScript({
+      loon: true,
+      store: {},
+      body: song,
+      argument: Object.assign({}, baseArg, { openrouterModel: expectedChain[0] }),
+      translateHandler: (req) => {
+        const bodyObj = JSON.parse(req.body);
+        assert.strictEqual(bodyObj.model, expectedChain[0]);
+        assert.deepStrictEqual(bodyObj.models, expectedChain);
+        assert.deepStrictEqual(bodyObj.reasoning, { enabled: false });
+        return { status: 200, body: JSON.stringify({ choices: [{ message: { content: '{"t":["釘選Gemma也用免費鏈"]}' } }] }) };
+      },
+    });
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(rPinned.result.body)).lines[0].words,
+      "Fallback please\n釘選Gemma也用免費鏈  〔OpenRouter Gemma 4 26B〕",
+    );
+
+    // Any other explicit openrouterModel stays strictly single-model: no models[] fallback and no reasoning override.
+    const rExplicit = await runScript({
+      loon: true,
+      store,
+      body: song,
+      argument: Object.assign({}, baseArg, { openrouterModel: "openrouter/free" }),
+      translateHandler: (req) => {
+        const bodyObj = JSON.parse(req.body);
+        assert.strictEqual(bodyObj.model, "openrouter/free");
+        assert.strictEqual(bodyObj.models, undefined);
+        assert.strictEqual(bodyObj.reasoning, undefined);
+        return { status: 200, body: JSON.stringify({ choices: [{ message: { content: '{"t":["自選模型成功"]}' } }] }) };
+      },
+    });
+    assert.strictEqual(rExplicit.requests.length, 1);
+    assert.ok(
+      rExplicit.logs.some((l) => l.includes("ignoring cached AI translation by openrouter:nvidia/nemotron-3.5-super-vl:free")),
+      rExplicit.logs.join("\n"),
+    );
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(rExplicit.result.body)).lines[0].words,
+      "Fallback please\n自選模型成功  〔OpenRouter〕",
+    );
+
+    // Upstream 429: OpenRouter's generic message is enriched with the failing provider and typed reason.
+    const rErr = await runScript({
+      loon: true,
+      store: {},
+      body: song,
+      argument: baseArg,
+      translateHandler: () => ({
+        status: 429,
+        body: JSON.stringify({
+          error: {
+            code: 429,
+            message: "Provider returned error",
+            metadata: {
+              provider_name: "Google AI Studio",
+              error_type: "rate_limit_exceeded",
+              provider_code: "RESOURCE_EXHAUSTED",
+            },
+          },
+        }),
+      }),
+    });
+    assert.deepStrictEqual(rErr.requests.map((x) => x.provider), ["openrouter"]);
+    assert.deepStrictEqual({ ...rErr.result }, {});
+    const expectedDetail = "HTTP 429: Provider returned error [Google AI Studio, rate_limit_exceeded, code RESOURCE_EXHAUSTED]";
+    assert.ok(
+      rErr.logs.some((l) => l.includes("strictModel=on and AI failed") && l.includes(expectedDetail)),
+      rErr.logs.join("\n"),
+    );
+    assert.strictEqual(rErr.notifications.length, 1);
+    assert.ok(rErr.notifications[0].includes("AI 翻譯失敗"), rErr.notifications[0]);
+    assert.ok(rErr.notifications[0].includes(expectedDetail), rErr.notifications[0]);
+  });
+
   await test("per-provider toggles disable providers without deleting keys across string, Loon boolean, QuanX prefs, and placeholders", async () => {
     const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "Toggle check")] });
     const allKeysQuery =

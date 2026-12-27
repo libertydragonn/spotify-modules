@@ -16,7 +16,7 @@
  *     2. Official DeepSeek (useDeepseek + deepseekKey, optional deepseekModel): optional custom model -> deepseek-flash (non-thinking JSON mode) via https://api.deepseek.com/chat/completions
  *     3. Official Grok (useGrok + grokKey, optional grokModel): grok-4.3 (Grok Responses API; reasoning none on 4.3, low on 4.5-4.7; JSON output; store false) via https://api.grok.com/v1/responses
  *     4. Vercel AI Gateway (useVercel + vercelKey, optional vercelModel): quality-first affordable Free-Tier priority deepseek/deepseek-v4.1-flash-1214 -> google/gemini-2.5-flash-lite -> openai/gpt-5-nano -> openai/gpt-4.1-nano via https://ai-gateway.vercel.sh/v1/chat/completions
- *     5. OpenRouter free (useOpenrouter + openrouterKey): google/gemma-4-26b-a4b-it:free (override with openrouterModel; openrouter/free router also works)
+ *     5. OpenRouter free (useOpenrouter + openrouterKey): google/gemma-4-26b-a4b-it:free -> nvidia/nemotron-3.5-super-vl:free -> google/gemma-4-31b-it:free -> nvidia/nemotron-3.5-lightning:free -> particle-ai/particle-1:free (OpenRouter-side fallback via models[]; override with openrouterModel; openrouter/free router also works)
  *     6. Cloudflare Workers AI free (useCloudflare + cfAccountId + cfToken): @cf/meta/llama-3.3-70b-instruct-fp8-fast
  *     7. Free Google Translate fallback: android-at POST -> ios-it -> dict-chrome-ex -> gtx
  * - Model selection is strict per provider: setting geminiModel/deepseekModel/grokModel/vercelModel/
@@ -119,6 +119,16 @@ const DEFAULT_VERCEL_MODELS = [
   "openai/gpt-4.1-nano",
 ];
 const DEFAULT_OPENROUTER_MODEL = "google/gemma-4-26b-a4b-it:free";
+// Free OpenRouter fallbacks (all :free, so no paid model can ever be billed). OpenRouter tries the
+// primary model first and then these in order on upstream 429/5xx/refusal. Every entry has reasoning
+// disabled in the request below; the reasoning-mandatory free models (glm-5.3, intellect-4, flint,
+// lfm-3) are intentionally excluded because they spend the 15s budget thinking before translating.
+const DEFAULT_OPENROUTER_FALLBACK_MODELS = [
+  "nvidia/nemotron-3.5-super-vl:free",
+  "google/gemma-4-31b-it:free",
+  "nvidia/nemotron-3.5-lightning:free",
+  "particle-ai/particle-1:free",
+];
 const DEFAULT_CF_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const GEMINI_MODEL_RE = /^[A-Za-z0-9._-]+$/;
 const DEEPSEEK_MODEL_RE = /^[A-Za-z0-9._-]+$/;
@@ -899,10 +909,20 @@ function buildAiProviders(aiConfig) {
     }
   }
   if (aiConfig.useOpenrouter !== false && aiConfig.openrouterKey) {
+    // Default free chain: used when openrouterModel is blank, and also when it is explicitly set to the
+    // default primary so users who pinned it still get automatic free-model failover. Any other explicit
+    // openrouterModel stays strictly single-model.
+    const useDefaultFreeChain =
+      !aiConfig.openrouterModelExplicit || aiConfig.openrouterModel === DEFAULT_OPENROUTER_MODEL;
+    const openrouterModels = useDefaultFreeChain
+      ? [DEFAULT_OPENROUTER_MODEL].concat(DEFAULT_OPENROUTER_FALLBACK_MODELS)
+      : [aiConfig.openrouterModel];
     list.push({
       type: "openrouter",
-      name: "openrouter:" + aiConfig.openrouterModel,
-      model: aiConfig.openrouterModel,
+      name: "openrouter:" + openrouterModels[0],
+      model: openrouterModels[0],
+      fallbackModels: openrouterModels,
+      disableReasoning: useDefaultFreeChain,
     });
   }
   if (aiConfig.useCloudflare !== false && aiConfig.cfAccountId && aiConfig.cfToken) {
@@ -1386,7 +1406,7 @@ function notifyAiFailure(reason) {
   try {
     if (typeof $notification !== "undefined" && $notification && typeof $notification.post === "function") {
       let text = String(reason || "未知錯誤").replace(/\s+/g, " ").trim();
-      if (text.length > 120) text = text.slice(0, 120);
+      if (text.length > 160) text = text.slice(0, 160);
       $notification.post("Spotify 歌詞翻譯", "AI 翻譯失敗，已保留原文", text);
     }
   } catch (e) {}
@@ -2216,6 +2236,15 @@ async function runAiChunk(provider, chunk, sourceLang, targetLang, aiConfig, aiD
       ],
       max_tokens: 4096,
     };
+    if (provider.fallbackModels && provider.fallbackModels.length > 1) {
+      // OpenRouter tries the primary model and then these in order when the upstream provider
+      // rate-limits (HTTP 429), is overloaded, or refuses. Only :free models are listed.
+      payload.models = provider.fallbackModels.slice();
+    }
+    if (provider.disableReasoning) {
+      // Keep hybrid free models from spending the 15s budget on hidden reasoning tokens.
+      payload.reasoning = { enabled: false };
+    }
   } else if (provider.type === "cloudflare") {
     url =
       "https://api.cloudflare.com/client/v4/accounts/" +
@@ -2246,6 +2275,16 @@ async function runAiChunk(provider, chunk, sourceLang, targetLang, aiConfig, aiD
     throw err;
   }
   const rawBody = String(resp.body || "");
+  if (provider.type === "openrouter") {
+    // OpenRouter reports which model actually served the request in the response "model" field;
+    // it can differ from provider.model when OpenRouter failed over to a later entry of models[].
+    try {
+      const parsed = JSON.parse(rawBody);
+      if (parsed && typeof parsed.model === "string") {
+        provider.servedModel = parsed.model && parsed.model !== provider.model ? parsed.model : "";
+      }
+    } catch (e) {}
+  }
   const text =
     provider.type === "gemini"
       ? extractGeminiText(rawBody)
@@ -2264,6 +2303,17 @@ function extractHttpErrorDetail(bodyText, aiConfig) {
     if (data && typeof data === "object") {
       if (data.error && typeof data.error.message === "string") {
         detail = data.error.message;
+        const meta = data.error.metadata;
+        if (meta && typeof meta === "object") {
+          // OpenRouter wraps upstream provider failures in a generic "Provider returned error"
+          // message; surface which provider failed and the typed reason so 429s are actionable.
+          const extra = [];
+          if (typeof meta.provider_name === "string" && meta.provider_name) extra.push(meta.provider_name);
+          if (typeof meta.error_type === "string" && meta.error_type) extra.push(meta.error_type);
+          if (typeof meta.limit_source === "string" && meta.limit_source) extra.push(meta.limit_source);
+          if (typeof meta.provider_code === "string" && meta.provider_code) extra.push("code " + meta.provider_code);
+          if (extra.length > 0) detail += " [" + extra.join(", ") + "]";
+        }
       } else if (typeof data.error === "string") {
         detail = data.error;
       } else if (Array.isArray(data.errors) && data.errors[0] && typeof data.errors[0].message === "string") {
@@ -2276,7 +2326,7 @@ function extractHttpErrorDetail(bodyText, aiConfig) {
     return "";
   }
   detail = sanitizeLogText(String(detail || "").replace(/\s+/g, " ").trim(), aiConfig);
-  if (detail.length > 120) detail = detail.slice(0, 120);
+  if (detail.length > 160) detail = detail.slice(0, 160);
   return detail;
 }
 
@@ -2336,6 +2386,22 @@ function isProviderGroupFatalError(provider, status, msg) {
   return false;
 }
 
+function isAiCacheProviderAllowed(cachedBy, aiProviders) {
+  if (!cachedBy || !Array.isArray(aiProviders)) return false;
+  for (let i = 0; i < aiProviders.length; i++) {
+    const p = aiProviders[i];
+    if (p.name === cachedBy) return true;
+    if (p.type === "openrouter" && cachedBy.indexOf("openrouter:") === 0) {
+      // Cache entries record the model that actually answered; accept any model of the current
+      // default free OpenRouter chain (explicit openrouterModel providers only allow that model).
+      const cachedModel = cachedBy.slice("openrouter:".length);
+      const allowedModels = Array.isArray(p.fallbackModels) && p.fallbackModels.length > 0 ? p.fallbackModels : [p.model];
+      if (allowedModels.indexOf(cachedModel) >= 0) return true;
+    }
+  }
+  return false;
+}
+
 async function translateLinesWithAi(
   uniqueLines,
   sourceLang,
@@ -2352,15 +2418,7 @@ async function translateLinesWithAi(
   );
   const cached = useCache ? readLyricsCache(aiCacheKey, uniqueLines, now) : null;
   if (cached) {
-    let cacheProviderAllowed = false;
-    if (Array.isArray(aiProviders)) {
-      for (let i = 0; i < aiProviders.length; i++) {
-        if (aiProviders[i].name === cached.by) {
-          cacheProviderAllowed = true;
-          break;
-        }
-      }
-    }
+    const cacheProviderAllowed = isAiCacheProviderAllowed(cached.by, aiProviders);
     if (cacheProviderAllowed) {
       return { transMap: cached.transMap, providerName: "cache(ai)", cachedBy: cached.by, batchCount: 0 };
     }
@@ -2428,13 +2486,26 @@ async function translateLinesWithAi(
         }
         if (providerMap.get(uniqueLines[k]) !== uniqueLines[k]) changed = true;
       }
+      const servedProviderName =
+        provider.type === "openrouter" && provider.servedModel
+          ? "openrouter:" + provider.servedModel
+          : provider.name;
+      if (provider.type === "openrouter" && provider.servedModel) {
+        console.log(
+          "spotify-lyrics: OpenRouter free fallback served by " +
+            sanitizeLogText(provider.servedModel, aiConfig) +
+            " (primary " +
+            provider.model +
+            ")",
+        );
+      }
       if (useCache && complete && changed) {
-        writeLyricsCache(aiCacheKey, uniqueLines, providerMap, Date.now(), provider.name);
+        writeLyricsCache(aiCacheKey, uniqueLines, providerMap, Date.now(), servedProviderName);
       }
       if (failures.length > 0) {
-        console.log("spotify-lyrics: AI recovered via " + provider.name + " after [" + failures.join("; ") + "]");
+        console.log("spotify-lyrics: AI recovered via " + servedProviderName + " after [" + failures.join("; ") + "]");
       }
-      return { transMap: providerMap, providerName: provider.name, cachedBy: "", batchCount: chunks.length };
+      return { transMap: providerMap, providerName: servedProviderName, cachedBy: "", batchCount: chunks.length };
     } catch (e) {
       const msg = sanitizeLogText(e && e.message ? e.message : String(e), aiConfig);
       failures.push(provider.name + ": " + msg);
@@ -2766,6 +2837,10 @@ function formatModelBadge(providerName, cachedBy, sourceNote) {
   else if (eff.indexOf("vercel:") === 0) label = "Vercel " + eff.slice(7);
   else if (eff === "openrouter:openrouter/free") label = "OpenRouter";
   else if (eff === "openrouter:google/gemma-4-26b-a4b-it:free") label = "OpenRouter Gemma 4 26B";
+  else if (eff === "openrouter:google/gemma-4-31b-it:free") label = "OpenRouter Gemma 4 31B";
+  else if (eff === "openrouter:nvidia/nemotron-3.5-super-vl:free") label = "OpenRouter Nemotron Super VL";
+  else if (eff === "openrouter:nvidia/nemotron-3.5-lightning:free") label = "OpenRouter Nemotron Lightning";
+  else if (eff === "openrouter:particle-ai/particle-1:free") label = "OpenRouter Particle-1";
   else if (eff.indexOf("openrouter:") === 0) label = "OpenRouter " + eff.slice(11);
   else if (eff === "cloudflare:@cf/meta/llama-3.3-70b-instruct-fp8-fast") label = "Cloudflare Llama 3.3";
   else if (eff.indexOf("cloudflare:") === 0) label = "Cloudflare " + eff.slice(11);
