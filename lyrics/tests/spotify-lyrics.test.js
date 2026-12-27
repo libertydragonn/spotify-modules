@@ -3579,10 +3579,10 @@ async function runTests() {
     );
   });
 
-  await test("strictModel=true allows only explicitly selected models, skips other providers/Google/official zh-Hans conversion, passes through on failure, and warns when no model is selected", async () => {
+  await test("strictModel=true allows only explicitly selected multi-model providers, keeps single-model OpenRouter/Cloudflare available, skips other providers/Google/official zh-Hans conversion, passes through on failure, and warns when no model is selected", async () => {
     const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "Strict only")] });
 
-    // All providers configured, but only Vercel has an explicit model: only that model may be called.
+    // Among multi-model providers only Vercel has an explicit model; single-model providers are disabled for this check.
     const rAll = await runScript({
       store: {},
       body: song,
@@ -3594,8 +3594,10 @@ async function runTests() {
         vercelKey: "vck_STRICT",
         vercelModel: "deepseek/deepseek-v4.1-flash-1214",
         openrouterKey: "sk-or-STRICT",
+        useOpenrouter: false,
         cfAccountId: "0123456789abcdef0123456789abcdef",
         cfToken: "cf_STRICT",
+        useCloudflare: false,
       },
       translateHandler: () => {
         return { status: 429, body: JSON.stringify({ error: { message: "rate limited" } }) };
@@ -3605,6 +3607,59 @@ async function runTests() {
     assert.deepStrictEqual({ ...rAll.result }, {});
     assert.ok(rAll.logs.some((l) => l.includes("ai=[vercel:deepseek/deepseek-v4.1-flash-1214]")), rAll.logs.join("\n"));
     assert.ok(rAll.logs.some((l) => l.includes("strictModel=on and AI failed; keeping original lyrics")), rAll.logs.join("\n"));
+
+    // Single-model providers (Cloudflare/OpenRouter) stay usable under strictModel without an explicit cfModel/openrouterModel.
+    const rCfStrict = await runScript({
+      loon: true,
+      store: {},
+      body: song,
+      argument: {
+        showModel: "true",
+        strictModel: "true",
+        useGrok: false,
+        grokKey: "xai-OLD",
+        grokModel: "grok-4.7",
+        cfAccountId: "0123456789abcdef0123456789abcdef",
+        cfToken: "cf_STRICT",
+      },
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "cloudflare");
+        assert.strictEqual(req.timeout, 10000);
+        assert.strictEqual(JSON.parse(req.body).model, "@cf/meta/llama-3.3-70b-instruct-fp8-fast");
+        return {
+          status: 200,
+          body: JSON.stringify({ choices: [{ message: { content: '{"t":["嚴格模式Cloudflare"]}' } }] }),
+        };
+      },
+    });
+    assert.deepStrictEqual(rCfStrict.requests.map((r) => r.provider), ["cloudflare"]);
+    assert.ok(
+      rCfStrict.logs.some((l) => l.includes("ai=[cloudflare:@cf/meta/llama-3.3-70b-instruct-fp8-fast]")),
+      rCfStrict.logs.join("\n"),
+    );
+    const cfDecoded = decodeColorLyrics(Buffer.from(rCfStrict.result.body));
+    assert.deepStrictEqual(cfDecoded.lines.map((l) => l.words), ["Strict only\n嚴格模式Cloudflare  〔Cloudflare Llama 3.3〕"]);
+
+    const rOrStrict = await runScript({
+      store: {},
+      body: song,
+      argument: {
+        showModel: "true",
+        strictModel: "true",
+        useGrok: false,
+        grokKey: "xai-OLD",
+        grokModel: "grok-4.7",
+        openrouterKey: "sk-or-STRICT",
+      },
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "openrouter");
+        assert.strictEqual(JSON.parse(req.body).model, "openrouter/free");
+        return { status: 200, body: JSON.stringify({ choices: [{ message: { content: '{"t":["嚴格模式OR"]}' } }] }) };
+      },
+    });
+    assert.deepStrictEqual(rOrStrict.requests.map((r) => r.provider), ["openrouter"]);
+    const orDecoded = decodeColorLyrics(Buffer.from(rOrStrict.result.body));
+    assert.deepStrictEqual(orDecoded.lines.map((l) => l.words), ["Strict only\n嚴格模式OR  〔OpenRouter〕"]);
 
     // Two explicit models: helium fails fast, then the explicitly selected Vercel DeepSeek succeeds; no default Gemini models.
     const rTwo = await runScript({

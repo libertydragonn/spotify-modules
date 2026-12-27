@@ -23,8 +23,9 @@
  *   openrouterModel/cfModel replaces that provider's default fallback list (no weaker same-provider models
  *   are appended) and disables the final Google Translate fallback plus Google conversion of official
  *   zh-Hans alternatives (exact official zh-Hant alternatives are still reused). Optional
- *   strictModel=true additionally uses ONLY explicitly selected models and skips providers without one.
- *   AI cache entries whose provider is not in the current model list are always ignored.
+ *   strictModel=true additionally uses ONLY explicitly selected models for multi-model providers and skips
+ *   multi-model providers without one; single-model providers (OpenRouter/Cloudflare) stay available when
+ *   enabled. AI cache entries whose provider is not in the current model list are always ignored.
  * - AI cooldown state persists the last sanitized failure reason so later songs log
  *   "cooldown (last error: ...)" instead of a bare "cooldown". One-shot resetAi clears AI cooldowns and
  *   last errors without touching the translation cache, keys, or provider preference.
@@ -895,19 +896,14 @@ function buildAiProviders(aiConfig) {
       list.push({ type: "vercel", name: "vercel:" + vercelModels[i], model: vercelModels[i] });
     }
   }
-  if (aiConfig.useOpenrouter !== false && aiConfig.openrouterKey && (!strictModel || aiConfig.openrouterModelExplicit)) {
+  if (aiConfig.useOpenrouter !== false && aiConfig.openrouterKey) {
     list.push({
       type: "openrouter",
       name: "openrouter:" + aiConfig.openrouterModel,
       model: aiConfig.openrouterModel,
     });
   }
-  if (
-    aiConfig.useCloudflare !== false &&
-    aiConfig.cfAccountId &&
-    aiConfig.cfToken &&
-    (!strictModel || aiConfig.cfModelExplicit)
-  ) {
+  if (aiConfig.useCloudflare !== false && aiConfig.cfAccountId && aiConfig.cfToken) {
     list.push({
       type: "cloudflare",
       name: "cloudflare:" + aiConfig.cfModel,
