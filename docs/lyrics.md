@@ -2,6 +2,9 @@
 
 [← 返回 README](../README.md) · [設定與排查](lyrics-setup.md) · [AI 供應商與模型](lyrics-providers.md)
 
+> [!NOTE]
+> `lyrics` 只改寫歌詞回應以提供翻譯／雙語顯示，**不會修改 Spotify 帳號屬性**；但仍需要 MITM HTTPS 解密與代理節點。使用前請先閱讀 [使用前提與平台支援](install.md)（含風險與免責聲明）。
+
 ## 目錄
 
 - [功能特色](#功能特色)

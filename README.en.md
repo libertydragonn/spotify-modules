@@ -1,0 +1,71 @@
+# Spotify Modules (Hardened Unified Repo)
+
+**Languages: [繁體中文](README.md) | English**
+
+Self-hosted, hardened Spotify proxy modules: `full` (ad removal), `lite` (lightweight), and `lyrics` (lyrics translation). All scripts, icons, and configuration are hosted in this repository with **zero third-party script dependencies**.
+
+> [!WARNING]
+> **Disclaimer — use at your own risk.** `full` and `lite` work by modifying Spotify account attributes and rewriting app responses to remove ads or adjust features. Such modifications may violate Spotify's Terms of Service and can result in **account restrictions, suspension, or features suddenly stopping to work**. By using this project you accept all risk. This project is not affiliated with Spotify or any proxy-tool vendor and comes with no warranty of any kind. If you do not accept this risk, do not install `full` / `lite`; genuine Premium accounts usually do not need them. See [Risk & disclaimer (Traditional Chinese)](docs/install.md#風險與免責聲明).
+
+> [!IMPORTANT]
+> **Requirements — platform limits:** **iOS / iPadOS only**. On macOS, only Quantumult X and Shadowrocket are supported. **Android, Windows, and Spotify Web are not supported.** You must enable **MITM HTTPS decryption** with a trusted CA certificate and route traffic through a **proxy node**. Enable only one of `full` or `lite`. See [Requirements & platform support (Traditional Chinese)](docs/install.md).
+
+## Quick subscription
+
+### `full` — ad removal (complete)
+
+Removes playback, home, search, and scrolling ads; supports newer Spotify settings endpoints (9.1.98+); optional Podcast recommendation hiding. Genuine Premium accounts are passed through automatically. Details: [full / lite modules (Traditional Chinese)](docs/modules.md#full-完整去廣告版).
+
+| Client | Subscription URL |
+| :--- | :--- |
+| Surge / Shadowrocket (`.module`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/full/spotify-vip.module` |
+| Loon (`.lpx`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/full/spotify-vip.lpx` |
+
+### `lite` — lightweight
+
+Only adjusts account attributes and fixes artist/album list presentation; small scripts with no compression or external dependencies. Genuine Premium accounts are passed through automatically. Details: [full / lite modules (Traditional Chinese)](docs/modules.md#lite-輕量版).
+
+| Client | Subscription URL |
+| :--- | :--- |
+| Surge / Shadowrocket (`.module`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lite/spotify.module` |
+| Loon (`.plugin`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lite/spotify.plugin` |
+| Quantumult X (`.conf`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lite/spotify.conf` |
+| Stash (`.stoverride`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lite/spotify.stoverride` |
+
+### `lyrics` — Spotify lyrics translation
+
+Works out of the box with **no API key** using multi-endpoint Google Translate, and optionally uses AI context translation with your own keys (Gemini, DeepSeek, Grok, Vercel, OpenRouter, Cloudflare). Default target language is Traditional Chinese (`zh-TW`); see `lang` to change it to `zh-CN`, `en`, `ja`, `ko`, etc.
+
+| Client | Subscription URL |
+| :--- | :--- |
+| Surge / Shadowrocket (`.module`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/spotify-lyrics.module` |
+| Loon (`.lpx`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/spotify-lyrics.lpx` |
+| Quantumult X (`.conf`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/spotify-lyrics.conf` |
+| Stash (`.stoverride`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/spotify-lyrics.stoverride` |
+
+## Documentation
+
+> Documentation pages are currently written in **Traditional Chinese**. This English README covers the key points; use the links below for full provider/model details, setup steps, and troubleshooting.
+
+| Document | Contents |
+| :--- | :--- |
+| [Requirements & platform support](docs/install.md) | MITM, proxy node, supported platforms and clients, risk warning |
+| [full / lite modules](docs/modules.md) | Behaviour, differences, and caveats of the ad-removal modules |
+| [Lyrics translation overview](docs/lyrics.md) | Features, display modes, AI chain, `*Model` / `strictModel`, `aiOrder`, cache, privacy and technical details |
+| [Lyrics setup & troubleshooting](docs/lyrics-setup.md) | Client setup, `clearCache` / `resetAi`, log reference, FAQ |
+| [AI providers & models](docs/lyrics-providers.md) | Models, pricing, quotas, cooldowns, and timeout budgets for each provider |
+| [Power & performance](docs/performance.md) | Battery/heat troubleshooting tips |
+| [Security & build](docs/security.md) | Hardening, MITM rules, build and tests |
+
+## Build & test
+
+Zero dependencies; no `npm install` required:
+
+```bash
+npm run build
+npm test
+```
+
+## License & credits
+
+MIT License — see [LICENSE](./LICENSE). Original credits go to `devchristian1337` and `app2smile`.

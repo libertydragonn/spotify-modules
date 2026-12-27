@@ -1,9 +1,14 @@
 # Spotify Modules (Hardened Unified Repo)
 
+**語言：繁體中文 | [English](README.en.md)**
+
 整合並強化 `full`（完整去廣告版）、`lite`（輕量版）與 `lyrics`（歌詞翻譯）三套 Spotify 代理模組；所有腳本、圖示與設定完全自託管於本倉庫，**零第三方腳本依賴**。
 
+> [!WARNING]
+> **免責聲明（請先閱讀，風險自負）**：`full` 與 `lite` 透過修改 Spotify 帳號屬性、攔截並改寫 App 回應來移除廣告或調整功能。這類做法可能違反 Spotify 的服務條款（Terms of Service），存在**帳號被限制、停用、封鎖或功能突然失效**的風險；使用本專案即表示你了解並自行承擔所有後果。本專案與 Spotify 及任何代理工具開發商無關，不提供任何明示或默示的保證。若你不願承擔風險，請勿安裝 `full`／`lite`；正版 Premium 帳號通常不需要它們。詳見 [風險與免責聲明](docs/install.md#風險與免責聲明)。
+
 > [!IMPORTANT]
-> 僅支援 **iOS / iPadOS**（macOS 僅 Quantumult X 與 Shadowrocket 支援；不支援 Android、Windows 或網頁版 Spotify），且必須開啟 **MITM HTTPS 解密**並連接代理節點才能使用。`full` 與 `lite` 請**擇一啟用**；正版 Premium 帳號通常不需啟用去廣告模組。詳見 **[使用前提與平台支援](docs/install.md)**。
+> **使用門檻（平台限制）**：僅支援 **iOS / iPadOS**（macOS 僅 Quantumult X 與 Shadowrocket 支援；**不支援 Android、Windows 或網頁版 Spotify**）。必須開啟 **MITM HTTPS 解密**（安裝並信任 CA 憑證）並連接**代理節點**才能使用。`full` 與 `lite` 請**擇一啟用**；正版 Premium 帳號通常不需啟用去廣告模組。詳見 **[使用前提與平台支援](docs/install.md)**。
 
 ## 快速訂閱
 

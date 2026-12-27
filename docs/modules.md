@@ -2,6 +2,9 @@
 
 [← 返回 README](../README.md) · 訂閱連結請見 [README 快速訂閱](../README.md#快速訂閱)
 
+> [!WARNING]
+> `full`／`lite` 會修改 Spotify 帳號屬性並改寫 App 回應，**可能違反 Spotify 服務條款，存在帳號被限制、停用、封鎖或功能失效的風險**，請自行承擔。不願承擔風險請勿安裝；正版 Premium 帳號通常不需要它們。詳見 [風險與免責聲明](install.md#風險與免責聲明)。
+
 ## full 完整去廣告版
 
 基於 [`devchristian1337/loon-plugins`](https://github.com/devchristian1337/loon-plugins)。

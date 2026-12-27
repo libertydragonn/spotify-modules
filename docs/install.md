@@ -1,9 +1,16 @@
 # 使用前提與平台支援
 
-[← 返回 README](../README.md)
+[← 返回 README](../README.md) · [English overview](../README.en.md)
 
 > [!IMPORTANT]
 > **僅支援 iOS / iPadOS（macOS 僅 Quantumult X 與 Shadowrocket 支援；不支援 Android、Windows 或網頁版 Spotify），且必須開啟 MITM HTTPS 解密並連接代理節點才能使用。**
+
+## 風險與免責聲明
+
+> [!WARNING]
+> **使用 `full`／`lite` 的風險自負**：這些模組透過修改 Spotify 帳號屬性、攔截並改寫 App 回應來移除廣告或調整功能。這類做法**可能違反 Spotify 的服務條款（Terms of Service）**，Spotify 可能隨時限制、停用或封鎖你的帳號，或讓相關功能（例如廣告移除、歌詞、播放）突然失效。使用本專案即表示你了解並自行承擔所有後果；本專案與 Spotify 及任何代理工具開發商無關，不提供任何明示或默示的保證。若你不願承擔風險，請勿安裝 `full`／`lite`；正版 Premium 帳號通常不需要它們。
+>
+> `lyrics` 不會修改 Spotify 帳號屬性，只會改寫歌詞回應以提供翻譯／雙語顯示，但仍需要 MITM HTTPS 解密與代理節點，請自行評估使用風險。
 
 ## 使用前提
 
