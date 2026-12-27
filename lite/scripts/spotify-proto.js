@@ -10,7 +10,51 @@
  *
  * Unknown and sibling fields are copied verbatim. Any unexpected status, method, URL,
  * missing target field, or parse error passes through unchanged via $done({}).
+ *
+ * Compatibility: targets Spotify iOS 9.2.x; verified against Spotify 9.2.10 (2026-12-27).
+ * The injected account-attribute list is centralized in PREMIUM_ATTRIBUTES below so a Spotify
+ * attribute rename can be updated in one place.
  */
+
+// type: "bool" -> attrBool(value); "string" -> attrString(value); "date" -> attrString(endDateStr)
+const PREMIUM_ATTRIBUTES = [
+  ["smart-shuffle", "string", "AVAILABLE"],
+  ["is-euterpe", "bool", true],
+  ["has-audiobooks-subscription", "bool", true],
+  ["type", "string", "premium"],
+  ["payments-initial-campaign", "string", "prepaid"],
+  ["subscription-enddate", "date", ""],
+  ["social-session-free-tier", "bool", false],
+  ["can_use_superbird", "bool", true],
+  ["jam-social-session", "string", "EXPANDED"],
+  ["offline", "bool", true],
+  ["audio-quality", "string", "1"],
+  ["shuffle-algorithm", "string", "RANDOM"],
+  ["is-thalia", "bool", true],
+  ["shuffle", "bool", false],
+  ["is-pigeon", "bool", true],
+  ["nft-disabled", "string", "1"],
+  ["libspotify", "bool", true],
+  ["high-bitrate", "bool", true],
+  ["unrestricted", "bool", true],
+  ["catalogue", "string", "premium"],
+  ["your-library-tags", "bool", true],
+  ["ads", "bool", false],
+  ["on-demand", "bool", true],
+  ["name", "string", "Spotify Premium"],
+  ["loudness-levels", "string", "1:-5.0,0.0,3.0:-2.0"],
+  ["product-expiry", "date", ""],
+  ["social-session", "bool", true],
+  ["pick-and-shuffle", "bool", false],
+  ["offline-backup", "string", "UNRESTRICTED"],
+  ["financial-product", "string", "pr:premium,tc:0"],
+  ["streaming-rules", "string", ""],
+  ["mixing-tools", "string", "EDIT"],
+  ["mobile", "bool", true],
+  ["player-license", "string", "premium"],
+  ["com.spotify.madprops.use.ucs.product.state", "bool", true],
+  ["com.spotify.madprops.delivered.by.ucs", "bool", true],
+];
 
 function readVarint(buf, pos) {
   let value = 0;
@@ -208,42 +252,15 @@ function patchAttributes(payload) {
   expireDate.setMonth(expireDate.getMonth() + 1);
   const endDateStr = expireDate.toISOString().split(".")[0] + "Z";
 
-  set("smart-shuffle", attrString("AVAILABLE"));
-  set("is-euterpe", attrBool(true));
-  set("has-audiobooks-subscription", attrBool(true));
-  set("type", attrString("premium"));
-  set("payments-initial-campaign", attrString("prepaid"));
-  set("subscription-enddate", attrString(endDateStr));
-  set("social-session-free-tier", attrBool(false));
-  set("can_use_superbird", attrBool(true));
-  set("jam-social-session", attrString("EXPANDED"));
-  set("offline", attrBool(true));
-  set("audio-quality", attrString("1"));
-  set("shuffle-algorithm", attrString("RANDOM"));
-  set("is-thalia", attrBool(true));
-  set("shuffle", attrBool(false));
-  set("is-pigeon", attrBool(true));
-  set("nft-disabled", attrString("1"));
-  set("libspotify", attrBool(true));
-  set("high-bitrate", attrBool(true));
-  set("unrestricted", attrBool(true));
-  set("catalogue", attrString("premium"));
-  set("your-library-tags", attrBool(true));
-  set("ads", attrBool(false));
-  set("on-demand", attrBool(true));
-  set("name", attrString("Spotify Premium"));
-  set("loudness-levels", attrString("1:-5.0,0.0,3.0:-2.0"));
-  set("product-expiry", attrString(endDateStr));
-  set("social-session", attrBool(true));
-  set("pick-and-shuffle", attrBool(false));
-  set("offline-backup", attrString("UNRESTRICTED"));
-  set("financial-product", attrString("pr:premium,tc:0"));
-  set("streaming-rules", attrString(""));
-  set("mixing-tools", attrString("EDIT"));
-  set("mobile", attrBool(true));
-  set("player-license", attrString("premium"));
-  set("com.spotify.madprops.use.ucs.product.state", attrBool(true));
-  set("com.spotify.madprops.delivered.by.ucs", attrBool(true));
+  for (let i = 0; i < PREMIUM_ATTRIBUTES.length; i++) {
+    const key = PREMIUM_ATTRIBUTES[i][0];
+    const kind = PREMIUM_ATTRIBUTES[i][1];
+    const rawValue =
+      kind === "bool"
+        ? attrBool(PREMIUM_ATTRIBUTES[i][2])
+        : attrString(kind === "date" ? endDateStr : PREMIUM_ATTRIBUTES[i][2]);
+    set(key, rawValue);
+  }
 
   const out = map.extra.slice();
   for (let i = 0; i < map.order.length; i++) {

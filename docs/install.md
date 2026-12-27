@@ -18,7 +18,7 @@
 
 | 模組 | 對照 Spotify 版本 | 驗證方式與注意事項 |
 | :--- | :--- | :--- |
-| `full` / `lite` | **Spotify iOS 9.2.x** | 以 9.2.x 的帳號屬性與 `bootstrap`／`customize` protobuf 結構為基準，並有單元測試覆蓋 Premium 偵測、屬性改寫與未知欄位保留。Spotify 若更改帳號屬性名稱（`ads`、`high-bitrate`、`unrestricted`、`subscription-enddate` 等）或巢狀結構，需手動跟進更新。 |
+| `full` / `lite` | **Spotify iOS 9.2.x** | 以 9.2.x 的帳號屬性與 `bootstrap`／`customize` protobuf 結構為基準，並有單元測試覆蓋 Premium 偵測、屬性改寫與未知欄位保留。`lite` 注入的屬性清單集中於 `lite/scripts/spotify-proto.js` 的 `PREMIUM_ATTRIBUTES`，方便 Spotify 更改屬性名稱（`ads`、`high-bitrate`、`unrestricted`、`subscription-enddate` 等）時單點更新；巢狀結構變動仍需手動跟進。 |
 | `lyrics` | **Spotify iOS 9.2.10**（App 9.2.10.3040／iOS 27.3.1） | 2026-12-27 於實機 PacketTunnel 日誌確認歌詞請求、AI 翻譯、雙語顯示與官方翻譯重用。Spotify 後端欄位或歌詞格式變動仍可能造成解析失敗。 |
 
 - 其他 9.2.x 小版本通常相容，但未逐版實機驗證；低於 9.2 或未來大版本不保證可用。
