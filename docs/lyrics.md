@@ -61,6 +61,14 @@
 - 官方 Grok／DeepSeek 與 Vercel 每月免費額度分開計費；實際譯文品質建議用同一首歌 A/B 比較後再決定。
 - 各模型的價格、端點、冷卻與逾時預算見 [AI 供應商與模型](lyrics-providers.md)。
 
+### 自訂順序／只使用列出的供應商（`aiOrder`）
+
+- `aiOrder` 可填逗號分隔的供應商清單：`gemini`、`deepseek`、`grok`、`vercel`、`openrouter`、`cloudflare`（別名 `google`／`xai`／`or`／`cf`）。
+- 一旦設定，**只有列出的供應商會被呼叫**，並依你指定的順序嘗試；未列出的供應商即使有 Key、`use*=true` 也不會被呼叫。留空／`none` 使用預設順序。
+- 例如 `aiOrder=vercel,grok` → 先 Vercel；Vercel 失敗（限流、額度、403、逾時等）才試 Grok。`aiOrder=vercel,grok,cloudflare` → 依序嘗試三家。
+- 與 `strictModel=true` 搭配：`aiOrder` 列出的供應商視為你明確選用，**即使沒有填該供應商的 `*Model`，也會使用其預設模型鏈**（`grok` → `grok-4.3`；`vercel` → DeepSeek 預設鏈；`gemini` → 4 個預設 Gemini；`deepseek` → `deepseek-flash`）。若想要每家只試一顆指定模型，仍可填 `vercelModel=deepseek/deepseek-v4.1-flash-1214`、`grokModel=grok-4.3`（或 `grok-4.7`）。
+- 未知名稱會在日誌顯示 `config warning: aiOrder has unknown provider(s): ...` 並忽略；其餘有效名稱仍生效。`aiOrder` 只影響 `lyrics`，與 `full`／`lite` 無關。
+
 ## 只使用指定模型與 strictModel
 
 ### 供應商層級（指定模型後即生效）
@@ -77,7 +85,7 @@
 
 ### 全域嚴格模式（`strictModel=true`）
 
-- 多模型供應商（Gemini／DeepSeek／Grok／Vercel）只使用明確指定的 `*Model`，沒有指定模型就完全不呼叫。
+- 多模型供應商（Gemini／DeepSeek／Grok／Vercel）只使用明確指定的 `*Model`（或列在 `aiOrder` 的供應商，見上一節），沒有指定模型且未列入 `aiOrder` 就完全不呼叫。
 - **單一模型供應商 OpenRouter／Cloudflare 只要有啟用並填了 Key，就會使用其免費鏈／唯一模型**，不需要另填 `openrouterModel`／`cfModel`。若不想讓它們成為備援，設 `useOpenrouter=false`／`useCloudflare=false` 或留空 Key。
 - 指定模型失敗或沒有可用 Key 時直接保留原文歌詞 pass-through（Google 翻譯與官方簡中→繁中轉換在此模式已停用；精確 `zh-Hant` 官方翻譯仍優先）。
 - 若完全沒有設定任何 `*Model`，`strictModel=true` 會被忽略並在日誌顯示 `config warning`，維持原本自動模式。
@@ -91,6 +99,7 @@
 | 只用 Cloudflare | 填 `cfAccountId`／`cfToken`，其他 `use*=false`；`cfModel` 可留空用預設模型，即使 `grokModel` 還留著舊值，`strictModel=true` 仍會允許 Cloudflare |
 | 只用免費 Grok | 填 `grokKey`、`grokModel=grok-4.3`、`useCloudflare=false`／`useOpenrouter=false`（或留空其 Key），配合 `strictModel=true` |
 | 只用免費 OpenRouter | 填 `openrouterKey`，其他 `use*=false`，`openrouterModel` 留空（或填 `google/gemma-4-26b-a4b-it:free`）即走免費接替鏈，配合 `strictModel=true` |
+| Vercel DeepSeek 優先，失敗時自動改用 Grok（strictModel 仍開著） | `aiOrder=vercel,grok`、`vercelKey`、`vercelModel=deepseek/deepseek-v4.1-flash-1214`、`grokKey`；Grok 可留空 `grokModel`（用預設 `grok-4.3`）或填 `grokModel=grok-4.7`；`strictModel=true`。其他供應商不用逐一關閉，`aiOrder` 已限制只呼叫這兩家 |
 
 ## 快取與冷卻
 

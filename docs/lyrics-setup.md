@@ -19,6 +19,7 @@
 - 在 `geminiKey`、`deepseekKey`、`grokKey`、`vercelKey`、`openrouterKey`、`cfAccountId`、`cfToken` 欄位，將預設的 `none` **直接取代為純金鑰**（**不要**加 `{{{ }}}`、不要加引號、不要有前後空白；不用的欄位保持 `none` 或留空）。
 - 模型欄位 `geminiModel`、`deepseekModel`、`grokModel`、`vercelModel`、`openrouterModel`、`cfModel`：填了就會「只使用該模型」，留空／`none` 才走自動備援鏈（OpenRouter 例外：留空或填 `google/gemma-4-26b-a4b-it:free` 會走免費接替鏈）。
 - `strictModel` 預設 `false`；設 `true` 且至少填一個模型欄位時，只允許指定模型（詳見 [歌詞翻譯總覽](lyrics.md#只使用指定模型與-strictmodel)）。
+- `aiOrder`（選填）：自訂 AI 供應商順序並**只使用列出的供應商**，逗號分隔，例如 `aiOrder=vercel,grok` 表示先 Vercel，失敗才試 Grok。可用 `gemini`、`deepseek`、`grok`、`vercel`、`openrouter`、`cloudflare`（別名 `google`／`xai`／`or`／`cf`）。與 `strictModel=true` 搭配時，列出的供應商即使沒填 `*Model` 也會使用其預設模型（`grok` → `grok-4.3`、`vercel` → DeepSeek 預設鏈）。詳見 [自訂順序](lyrics.md#自訂順序只使用列出的供應商aiorder)。
 - 保持 `[Script]` 裡原本的 `{{{...}}}` 原樣不動，軟體執行時會自動代入（儲存於本地 `.meta`）。因 `.module` 僅支援文字參數列（無原生開關元件），想暫停某供應商時，只需把對應的 `useGemini` / `useDeepseek` / `useGrok` / `useVercel` / `useOpenrouter` / `useCloudflare` 改為 `false`，即可保留原本金鑰。
 - `showModel=true`（預設）會於每首歌**第一句譯文尾端**即時加上模型標籤，例如 `〔Gemini Helium〕`、`〔Gemini 4 Hydrogen〕`、`〔Gemini 3.5 Flash-Lite〕`、`〔Gemini 3.1 Flash-Lite〕`、`〔DeepSeek V4.1 Flash〕`、`〔Grok 4.3〕`、`〔Vercel DeepSeek V4.1 Flash〕`、`〔Vercel Gemini 2.5 Lite〕`、`〔Vercel GPT-5 Nano〕`、`〔Vercel GPT-4.1 Nano〕`、`〔OpenRouter Gemma 4 26B〕`／`〔OpenRouter Nemotron Lightning〕`／`〔OpenRouter Gemma 4 31B〕`、`〔Cloudflare Llama 3.3〕`、`〔Google 翻譯〕`；命中快取會多顯示 `·快取`。想隱藏可設為 `false`。
 - `cache=true`（預設）會在本機保留 7 天翻譯快取；改為 `false` 會完全不讀寫腳本翻譯快取（AI 與 Google 皆不使用），並在下次觸發時**自動清空 `spotify_lyrics_cache_v1`**（註：已在 Spotify 畫面開過的歌仍需到 Spotify `設定 → 儲存空間 → 清除快取` 才會重抓）。只想清一次而保留快取，請用下方 [clearCache](#clearcache一鍵清除已翻譯歌詞快取)。
@@ -39,7 +40,7 @@
   - 金鑰：`spotify_lyrics_gemini_key`、`spotify_lyrics_deepseek_key`、`spotify_lyrics_grok_key`、`spotify_lyrics_vercel_key`、`spotify_lyrics_openrouter_key`、`spotify_lyrics_cf_account_id`、`spotify_lyrics_cf_token`。
   - 模型：`spotify_lyrics_gemini_model`、`spotify_lyrics_deepseek_model`、`spotify_lyrics_grok_model`、`spotify_lyrics_vercel_model`、`spotify_lyrics_openrouter_model`、`spotify_lyrics_cf_model`。
   - 獨立開關：`spotify_lyrics_use_gemini`、`spotify_lyrics_use_deepseek`、`spotify_lyrics_use_grok`、`spotify_lyrics_use_vercel`、`spotify_lyrics_use_openrouter`、`spotify_lyrics_use_cloudflare`。
-  - 其他選填：`spotify_lyrics_show_model`、`spotify_lyrics_cache`、`spotify_lyrics_clear_cache`、`spotify_lyrics_reset_ai`、`spotify_lyrics_strict_model`。
+- 其他選填：`spotify_lyrics_show_model`、`spotify_lyrics_cache`、`spotify_lyrics_clear_cache`、`spotify_lyrics_reset_ai`、`spotify_lyrics_strict_model`、`spotify_lyrics_ai_order`。
 
 ## clearCache（一鍵清除已翻譯歌詞快取）
 
@@ -90,8 +91,8 @@
 - `explicit model selected and AI failed; keeping original lyrics ...` ＝ **你指定了模型但該模型失敗**，這次保留原文、沒有退回 Google 翻譯；同時會彈出「AI 翻譯失敗，已保留原文」通知顯示遮罩後的錯誤原因。
 - `xxx: cooldown (last error: ...)` ＝ 該供應商在冷卻中、本次直接跳過；括號內是上次失敗原因（金鑰已遮罩）。OpenRouter 上游 429（每次請求）冷卻 **60 秒**，OpenRouter 每日免費額度用完或其他供應商一般 429 冷卻 5 分鐘，每日配額（`free-models-per-day` 等）冷卻 60 分鐘；可用 `resetAi` 立即重置重試或等冷卻到期。
 - `ignoring AI cooldowns from previous script/config (legacy -> 版本)` 或 `(config changed)` ＝ **舊版 script 或舊設定留下的冷卻已自動失效**，本次會重新嘗試供應商；更新模組或更改供應商／模型／`strictModel` 後不需要再手動清冷卻。
-- 每行摘要最後的 `ver=2026-12-27.6` ＝ **目前實際執行的 script 版本**；若日誌沒有 `ver=` 或版本較舊，代表 Loon 還在使用舊快取，請重啟 Loon 或等 script 更新後再試。
-- `HTTP 400: 'models' array must have 3 items or fewer.` ＝ OpenRouter 的 `models` 備援陣列最多 3 個模型；`2026-12-27.6` 起免費鏈已縮為 3 個（主模型在內），若仍看到此錯誤代表 script 尚未更新到 `2026-12-27.6`。
+- 每行摘要最後的 `ver=2026-12-27.7` ＝ **目前實際執行的 script 版本**；若日誌沒有 `ver=` 或版本較舊，代表 Loon 還在使用舊快取，請重啟 Loon 或等 script 更新後再試。
+- `HTTP 400: 'models' array must have 3 items or fewer.` ＝ OpenRouter 的 `models` 備援陣列最多 3 個模型；`2026-12-27.6` 起免費鏈已縮為 3 個（主模型在內），若仍看到此錯誤代表 script 尚未更新到 `2026-12-27.6` 以上（目前版本為 `2026-12-27.7`）。
 - `resetAi one-shot cleared AI cooldown state` ＝ **`resetAi` 已觸發**，AI 冷卻狀態已清除，本次請求會重新嘗試所選模型。
 - `clearCache one-shot cleared N cached translation(s)` ＝ **`clearCache` 已觸發**，本次請求前已清空 N 筆腳本翻譯快取並重新翻譯（`N=0` 表示原本沒有快取）。
 - `strictModel=on and AI failed; keeping original lyrics ...` ＝ **`strictModel=true` 已生效且指定模型失敗**，這次直接保留原文、沒有退回其他供應商或 Google 翻譯。
@@ -112,6 +113,19 @@
 ### 只想測試某一個供應商，要刪掉其他 Key 嗎？
 
 不用。把其他供應商的 `use*=false` 即可（Loon 直接關閉開關；Surge／Shadowrocket 改參數；QX 改 `$prefs`）。不想用 OpenRouter 的免費鏈備援時，可設 `useOpenrouter=false`／`useCloudflare=false` 或留空其 Key。
+
+### Vercel DeepSeek 用一陣子後一直失敗／顯示 request timeout？
+
+- 舊版 Vercel DeepSeek 單次上限只有 **7 秒**；較長的歌詞（60–80 行）經常需要更久，一旦逾時就會被記成 `cooldown (last error: request timeout)` 並冷卻 5 分鐘，期間每首歌都直接跳過 Vercel，所以看起來像「用了一會就不能用」。
+- `2026-12-27.7` 起 Vercel DeepSeek 上限提高到 **15 秒**（`aiOrder` 指定 Vercel 優先時另有 Grok 保留時間，見 [逾時預算](lyrics-providers.md#逾時預算與冷卻)）。更新 script 後，舊版留下的冷卻會因版本變更自動失效，不用手動 `resetAi`；`ver=` 應顯示 `2026-12-27.7`。
+- 想在 `strictModel=true` 下讓 Vercel 失敗時自動改發 Grok：設定
+  - `aiOrder=vercel,grok`
+  - `vercelKey`、`vercelModel=deepseek/deepseek-v4.1-flash-1214`
+  - `grokKey`；`grokModel` 可留空（預設 `grok-4.3`）或填 `grok-4.7`
+  - 保持 `strictModel=true`
+
+  `aiOrder` 會限制只呼叫這兩家並依序嘗試；Vercel 回 402／403／429 或逾時都會往 Grok 前進。若 Vercel 已進入冷卻，下一首會直接由 Grok 接手。詳見 [自訂順序](lyrics.md#自訂順序只使用列出的供應商aiorder)。
+- 若日誌仍顯示 `cooldown (last error: HTTP 402 ...)`，代表 Vercel 免費額度疑慮／帳務問題（HTTP 402 是額度或付款），不是逾時；Grok 會接手，Vercel 冷卻 10 分鐘後再試。
 
 ### OpenRouter 一直失敗？
 

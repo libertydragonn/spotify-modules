@@ -25,7 +25,10 @@
  *   zh-Hans alternatives (exact official zh-Hant alternatives are still reused). Optional
  *   strictModel=true additionally uses ONLY explicitly selected models for multi-model providers and skips
  *   multi-model providers without one; single-model providers (OpenRouter/Cloudflare) stay available when
- *   enabled. AI cache entries whose provider is not in the current model list are always ignored.
+ *   enabled. Optional aiOrder=grok,vercel,... (provider keys; aliases google/xai/or/cf accepted) restricts
+ *   AI to exactly the listed providers in that order; under strictModel a provider named in aiOrder may
+ *   use its default chain even without an explicit *Model (so aiOrder=vercel,grok gives Vercel primary
+ *   with Grok fallback). AI cache entries whose provider is not in the current model list are ignored.
  * - AI cooldown state persists the last sanitized failure reason so later songs log
  *   "cooldown (last error: ...)" instead of a bare "cooldown". One-shot resetAi clears AI cooldowns and
  *   last errors without touching the translation cache, keys, or provider preference. Stored cooldowns
@@ -93,12 +96,16 @@ const AI_GOOGLE_RESERVE_MS = 2000;
 const AI_HEAVY_GEMINI_REQ_MS = 4000;
 const AI_REQ_MS = 5000;
 const AI_EXTENDED_REQ_MS = 7000;
+const AI_VERCEL_DEEPSEEK_REQ_MS = 15000;
 const AI_GROK_REQ_MS = 15000;
 const AI_CF_REQ_MS = 15000;
 const AI_OPENROUTER_REQ_MS = 15000;
 const AI_TIER_RESERVE_MS = 2500;
 const AI_TIER_RESERVE_4_MS = 2000;
 const AI_TIER_RESERVE_6_MS = 1600;
+// Grok is slow (grok-4.7 took ~10s for 45 lines). In a small explicit fallback chain such as
+// aiOrder=vercel,grok, keep enough time for a downstream Grok attempt instead of the generic 2.5s.
+const AI_GROK_FALLBACK_RESERVE_MS = 7000;
 const AI_MIN_TIER_ATTEMPT_MS = 1200;
 const HEDGE_DELAY_MS = 450;
 const MIN_REMAINING_MS = 250;
@@ -109,7 +116,7 @@ const AI_STATE_STORE_KEY = "spotify_lyrics_ai_state_v1";
 // Bump SCRIPT_VERSION on every behavior change: stored AI cooldowns from an older script (or from a
 // different provider/model configuration) are ignored automatically, so updating the module never
 // leaves the user stuck on a stale cooldown unless they explicitly want to keep it.
-const SCRIPT_VERSION = "2026-12-27.6";
+const SCRIPT_VERSION = "2026-12-27.7";
 const AI_STATE_SCHEMA = 2;
 const AI_COOLDOWN_MS = 5 * 60 * 1000;
 const AI_OPENROUTER_429_COOLDOWN_MS = 60 * 1000;
@@ -140,6 +147,19 @@ const DEFAULT_OPENROUTER_FALLBACK_MODELS = [
   "google/gemma-4-31b-it:free",
 ];
 const DEFAULT_CF_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+const DEFAULT_AI_ORDER = ["gemini", "deepseek", "grok", "vercel", "openrouter", "cloudflare"];
+const AI_ORDER_ALIASES = {
+  gemini: "gemini",
+  google: "gemini",
+  deepseek: "deepseek",
+  grok: "grok",
+  xai: "grok",
+  vercel: "vercel",
+  openrouter: "openrouter",
+  or: "openrouter",
+  cloudflare: "cloudflare",
+  cf: "cloudflare",
+};
 const GEMINI_MODEL_RE = /^[A-Za-z0-9._-]+$/;
 const DEEPSEEK_MODEL_RE = /^[A-Za-z0-9._-]+$/;
 const GROK_MODEL_RE = /^[A-Za-z0-9._-]+$/;
@@ -754,6 +774,30 @@ function resolveResetAiToken() {
   return resolveOneShotToken("resetAi", RESET_AI_STORE_KEY);
 }
 
+function parseAiOrderSetting(raw) {
+  const order = [];
+  const invalid = [];
+  const seen = Object.create(null);
+  const tokens = String(raw || "")
+    .toLowerCase()
+    .split(/[,\s>|+]+/);
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (!token) continue;
+    if (/^(?:null|undefined|none|off|-|auto|default)$/.test(token)) continue;
+    const key = AI_ORDER_ALIASES[token] || "";
+    if (!key) {
+      if (invalid.indexOf(token) < 0) invalid.push(token);
+      continue;
+    }
+    if (!seen[key]) {
+      seen[key] = true;
+      order.push(key);
+    }
+  }
+  return { order: order, invalid: invalid };
+}
+
 function resolveAiConfig() {
   const rawGeminiModel = readConfigSecret("geminiModel", "spotify_lyrics_gemini_model");
   const rawDeepseekModel = readConfigSecret("deepseekModel", "spotify_lyrics_deepseek_model");
@@ -762,6 +806,8 @@ function resolveAiConfig() {
   const rawOpenRouterModel = readConfigSecret("openrouterModel", "spotify_lyrics_openrouter_model");
   const rawCfAccountId = readConfigSecret("cfAccountId", "spotify_lyrics_cf_account_id");
   const rawCfModel = readConfigSecret("cfModel", "spotify_lyrics_cf_model");
+  const rawAiOrder = readConfigSecret("aiOrder", "spotify_lyrics_ai_order");
+  const aiOrderParsed = parseAiOrderSetting(rawAiOrder);
   const geminiModel = GEMINI_MODEL_RE.test(rawGeminiModel) ? rawGeminiModel : "";
   const deepseekModel = DEEPSEEK_MODEL_RE.test(rawDeepseekModel) ? rawDeepseekModel : "";
   const grokModel = GROK_MODEL_RE.test(rawGrokModel) ? rawGrokModel : "";
@@ -794,6 +840,8 @@ function resolveAiConfig() {
     cfToken: readConfigSecret("cfToken", "spotify_lyrics_cf_token"),
     cfModel: cfModelExplicit ? rawCfModel : DEFAULT_CF_MODEL,
     cfModelExplicit: cfModelExplicit,
+    aiOrder: aiOrderParsed.order,
+    aiOrderInvalid: aiOrderParsed.invalid,
     hasExplicitModel: hasExplicitModel,
     strictModelRequested: strictModelRequested,
     strictModel: strictModelRequested && hasExplicitModel,
@@ -881,12 +929,21 @@ function collectAiConfigWarnings(aiConfig) {
       "strictModel=true ignored: set at least one explicit model (geminiModel/deepseekModel/grokModel/vercelModel/openrouterModel/cfModel)",
     );
   }
+  if (aiConfig && Array.isArray(aiConfig.aiOrderInvalid) && aiConfig.aiOrderInvalid.length > 0) {
+    warnings.push(
+      "aiOrder has unknown provider(s): " +
+        aiConfig.aiOrderInvalid.join(",") +
+        " (valid: gemini, deepseek, grok, vercel, openrouter, cloudflare)",
+    );
+  }
   return warnings;
 }
 
-function resolveProviderModels(explicitModel, defaults, strictModel) {
+function resolveProviderModels(explicitModel, defaults, strictModel, orderSelected) {
   if (explicitModel) return [explicitModel];
-  if (strictModel) return [];
+  // A provider explicitly named in aiOrder may use its default model chain even under strictModel,
+  // so aiOrder=vercel,grok works as "Vercel (default DeepSeek chain) then Grok" without extra *Model fields.
+  if (strictModel && !orderSelected) return [];
   return defaults.slice();
 }
 
@@ -894,26 +951,42 @@ function buildAiProviders(aiConfig) {
   const list = [];
   if (!aiConfig) return list;
   const strictModel = aiConfig.strictModel === true;
+  const customOrder =
+    Array.isArray(aiConfig.aiOrder) && aiConfig.aiOrder.length > 0 ? aiConfig.aiOrder : DEFAULT_AI_ORDER;
+  const useCustomOrder = Array.isArray(aiConfig.aiOrder) && aiConfig.aiOrder.length > 0;
+  const orderSelected = function (type) {
+    return useCustomOrder && customOrder.indexOf(type) >= 0;
+  };
   if (aiConfig.useGemini !== false && aiConfig.geminiKey) {
-    const models = resolveProviderModels(aiConfig.geminiModel, DEFAULT_GEMINI_MODELS, strictModel);
+    const models = resolveProviderModels(aiConfig.geminiModel, DEFAULT_GEMINI_MODELS, strictModel, orderSelected("gemini"));
     for (let i = 0; i < models.length; i++) {
       list.push({ type: "gemini", name: "gemini:" + models[i], model: models[i] });
     }
   }
   if (aiConfig.useDeepseek !== false && aiConfig.deepseekKey) {
-    const deepseekModels = resolveProviderModels(aiConfig.deepseekModel, DEFAULT_DEEPSEEK_MODELS, strictModel);
+    const deepseekModels = resolveProviderModels(
+      aiConfig.deepseekModel,
+      DEFAULT_DEEPSEEK_MODELS,
+      strictModel,
+      orderSelected("deepseek"),
+    );
     for (let i = 0; i < deepseekModels.length; i++) {
       list.push({ type: "deepseek", name: "deepseek:" + deepseekModels[i], model: deepseekModels[i] });
     }
   }
   if (aiConfig.useGrok !== false && aiConfig.grokKey) {
-    const grokModels = resolveProviderModels(aiConfig.grokModel, DEFAULT_GROK_MODELS, strictModel);
+    const grokModels = resolveProviderModels(aiConfig.grokModel, DEFAULT_GROK_MODELS, strictModel, orderSelected("grok"));
     for (let i = 0; i < grokModels.length; i++) {
       list.push({ type: "grok", name: "grok:" + grokModels[i], model: grokModels[i] });
     }
   }
   if (aiConfig.useVercel !== false && aiConfig.vercelKey) {
-    const vercelModels = resolveProviderModels(aiConfig.vercelModel, DEFAULT_VERCEL_MODELS, strictModel);
+    const vercelModels = resolveProviderModels(
+      aiConfig.vercelModel,
+      DEFAULT_VERCEL_MODELS,
+      strictModel,
+      orderSelected("vercel"),
+    );
     for (let i = 0; i < vercelModels.length; i++) {
       list.push({ type: "vercel", name: "vercel:" + vercelModels[i], model: vercelModels[i] });
     }
@@ -942,7 +1015,15 @@ function buildAiProviders(aiConfig) {
       model: aiConfig.cfModel,
     });
   }
-  return list;
+  if (!useCustomOrder) return list;
+  // aiOrder is an exact ordered allowlist: only the listed provider types are returned, in that order.
+  const ordered = [];
+  for (let k = 0; k < customOrder.length; k++) {
+    for (let j = 0; j < list.length; j++) {
+      if (list[j].type === customOrder[k]) ordered.push(list[j]);
+    }
+  }
+  return ordered;
 }
 
 function sanitizeLogText(msg, aiConfig) {
@@ -2148,7 +2229,9 @@ function getAiRequestTimeoutMs(provider) {
   if (provider && provider.type === "cloudflare") return AI_CF_REQ_MS;
   if (provider && provider.type === "openrouter") return AI_OPENROUTER_REQ_MS;
   if (provider && provider.type === "vercel" && /^deepseek\/deepseek-v4\.1-flash(?:$|-)/i.test(provider.model || "")) {
-    return AI_EXTENDED_REQ_MS;
+    // Vercel's DeepSeek primary can take well over 7s on long lyrics; give it the same 15s cap as
+    // Grok/OpenRouter/Cloudflare (still bounded by the 17s explicit-mode AI deadline and tier reserves).
+    return AI_VERCEL_DEEPSEEK_REQ_MS;
   }
   return AI_REQ_MS;
 }
@@ -2385,19 +2468,23 @@ function countAvailableTiers(aiProviders, aiState, now) {
   return count;
 }
 
-function countDownstreamAvailableTiers(aiProviders, currentIndex, aiState, now) {
+function listDownstreamAvailableTiers(aiProviders, currentIndex, aiState, now) {
   const currentType = aiProviders[currentIndex].type;
   const seen = Object.create(null);
-  let count = 0;
+  const types = [];
   for (let j = currentIndex + 1; j < aiProviders.length; j++) {
     const p = aiProviders[j];
     if (p.type === currentType || seen[p.type]) continue;
     const exp = aiState.cooldowns[p.name];
     if (typeof exp === "number" && exp > now) continue;
     seen[p.type] = true;
-    count++;
+    types.push(p.type);
   }
-  return count;
+  return types;
+}
+
+function countDownstreamAvailableTiers(aiProviders, currentIndex, aiState, now) {
+  return listDownstreamAvailableTiers(aiProviders, currentIndex, aiState, now).length;
 }
 
 function isProviderGroupFatalError(provider, status, msg) {
@@ -2492,6 +2579,7 @@ async function translateLinesWithAi(
     activeTiers >= 6 ? AI_TIER_RESERVE_6_MS : activeTiers >= 4 ? AI_TIER_RESERVE_4_MS : AI_TIER_RESERVE_MS;
   const tierReserveUnit = Math.min(baseTierReserve, Math.floor(initialAiBudget / Math.max(3, activeTiers)));
   const minTierAttemptMs = Math.max(MIN_REMAINING_MS, Math.min(AI_MIN_TIER_ATTEMPT_MS, tierReserveUnit));
+  const explicitMode = Boolean(aiConfig && (aiConfig.strictModel || aiConfig.hasExplicitModel));
 
   for (let i = 0; i < aiProviders.length; i++) {
     const provider = aiProviders[i];
@@ -2511,11 +2599,19 @@ async function translateLinesWithAi(
       failures.push("AI budget exceeded");
       break;
     }
-    const downstreamTiers = countDownstreamAvailableTiers(aiProviders, i, aiState, nowCheck);
+    const downstreamTypes = listDownstreamAvailableTiers(aiProviders, i, aiState, nowCheck);
+    const downstreamTiers = downstreamTypes.length;
+    let downstreamReserveMs = 0;
+    for (let d = 0; d < downstreamTiers; d++) {
+      let reserve = tierReserveUnit;
+      if (explicitMode && activeTiers <= 3 && downstreamTypes[d] === "grok") {
+        // Small explicit chain (e.g. aiOrder=vercel,grok): keep a realistic window for Grok.
+        reserve = Math.max(reserve, AI_GROK_FALLBACK_RESERVE_MS);
+      }
+      downstreamReserveMs += reserve;
+    }
     const tierDeadline =
-      downstreamTiers > 0
-        ? Math.max(nowCheck, aiDeadline - downstreamTiers * tierReserveUnit)
-        : aiDeadline;
+      downstreamTiers > 0 ? Math.max(nowCheck, aiDeadline - downstreamReserveMs) : aiDeadline;
     if (downstreamTiers > 0 && tierDeadline - nowCheck < minTierAttemptMs) {
       failures.push(provider.name + ": tier budget reserved");
       continue;
@@ -2721,7 +2817,9 @@ async function resolveTranslatedLines(
   }
 
   if (Array.isArray(aiProviders) && aiProviders.length > 0) {
-    const aiDeadline = Math.max(Date.now(), deadline - AI_GOOGLE_RESERVE_MS);
+    // Explicit/strict mode never falls back to Google Translate, so no 2s Google reserve is needed:
+    // the AI may use the full 17s explicit budget (module timeout is 18s, Spotify hard limit 20s).
+    const aiDeadline = Math.max(Date.now(), deadline - (noGoogleFallback ? 0 : AI_GOOGLE_RESERVE_MS));
     try {
       const aiTranslated = await translateLinesWithAi(
         unique,

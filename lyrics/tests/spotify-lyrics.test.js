@@ -3586,7 +3586,8 @@ async function runTests() {
       },
       translateHandler: (req) => {
         if (req.provider === "vercel") {
-          assert.strictEqual(req.timeout, 7000);
+          // Vercel DeepSeek now gets the full 15s cap instead of the old 7s limit.
+          assert.ok(req.timeout >= 14900 && req.timeout <= 15000, "expected ~15000ms, got " + req.timeout);
           assert.strictEqual(JSON.parse(req.body).model, "deepseek/deepseek-v4.1-flash-1214");
           return { status: 429, body: JSON.stringify({ error: { message: "rate limited" } }) };
         }
@@ -4130,6 +4131,146 @@ async function runTests() {
     assert.ok(rErr.notifications[0].includes(expectedDetail), rErr.notifications[0]);
   });
 
+  await test("aiOrder sets an exact provider priority and lets strictModel fall back from Vercel DeepSeek to Grok", async () => {
+    const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "Vercel to Grok")] });
+    const grokSecret = "xai-ORDER";
+    const baseArg = {
+      showModel: "true",
+      strictModel: "true",
+      cache: "false",
+      aiOrder: "vercel,grok",
+      vercelKey: "vck_ORDER",
+      vercelModel: "deepseek/deepseek-v4.1-flash-1214",
+      grokKey: grokSecret,
+      geminiKey: "AIzaORDER_SHOULD_NOT_RUN",
+      geminiModel: "gemini-helium",
+      openrouterKey: "sk-or-ORDER_SHOULD_NOT_RUN",
+    };
+
+    // aiOrder is an exact allowlist: Gemini/OpenRouter keys are configured but never called.
+    // Vercel fails fast (402) -> Grok default grok-4.3 answers (aiOrder names Grok, so strictModel allows its default).
+    const r = await runScript({
+      loon: true,
+      store: {},
+      body: song,
+      argument: baseArg,
+      translateHandler: (req) => {
+        if (req.provider === "vercel") {
+          assert.strictEqual(JSON.parse(req.body).model, "deepseek/deepseek-v4.1-flash-1214");
+          // Explicit mode uses the full 17s AI budget minus the 7s Grok fallback reserve = ~10s for Vercel.
+          assert.ok(req.timeout >= 9900 && req.timeout <= 10000, "expected ~10000ms, got " + req.timeout);
+          return { status: 402, body: JSON.stringify({ error: { message: "credits exhausted" } }) };
+        }
+        assert.strictEqual(req.provider, "grok");
+        assert.strictEqual(req.url, "https://api.grok.com/v1/responses");
+        assert.strictEqual(JSON.parse(req.body).model, "grok-4.3");
+        // Vercel failed immediately, so Grok still has almost the full 15s cap.
+        assert.ok(req.timeout >= 14900 && req.timeout <= 15000, "expected ~15000ms, got " + req.timeout);
+        return grokResponse('{"t":["Vercel失敗轉Grok"]}');
+      },
+    });
+    assert.deepStrictEqual(r.requests.map((x) => x.provider), ["vercel", "grok"]);
+    assert.ok(
+      r.logs.some((l) => l.includes("ai=[vercel:deepseek/deepseek-v4.1-flash-1214,grok:grok-4.3]")),
+      r.logs.join("\n"),
+    );
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(r.result.body)).lines[0].words,
+      "Vercel to Grok\nVercel失敗轉Grok  〔Grok 4.3〕",
+    );
+    assert.ok(!r.logs.join("\n").includes(grokSecret));
+
+    // Slow Vercel timeout: the 7s Grok reserve gives Grok a real attempt; Vercel cools down, Grok succeeds.
+    let now = 1_700_000_000_000;
+    const timeoutStore = {};
+    const slow = await runScript({
+      loon: true,
+      store: timeoutStore,
+      body: song,
+      nowFn: () => now,
+      argument: baseArg,
+      translateHandler: (req) => {
+        if (req.provider === "vercel") {
+          assert.ok(req.timeout >= 9900 && req.timeout <= 10000, "expected ~10000ms, got " + req.timeout);
+          now += 10000;
+          return new Error("request timeout");
+        }
+        assert.strictEqual(req.provider, "grok");
+        assert.ok(req.timeout >= 6900 && req.timeout <= 7000, "expected ~7000ms, got " + req.timeout);
+        return grokResponse('{"t":["Vercel逾時後Grok接手"]}');
+      },
+    });
+    assert.deepStrictEqual(slow.requests.map((x) => x.provider), ["vercel", "grok"]);
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(slow.result.body)).lines[0].words,
+      "Vercel to Grok\nVercel逾時後Grok接手  〔Grok 4.3〕",
+    );
+    const saved = JSON.parse(timeoutStore.spotify_lyrics_ai_state_v1);
+    assert.ok(saved.cooldowns["vercel:deepseek/deepseek-v4.1-flash-1214"] > now);
+    assert.strictEqual(saved.cooldowns["grok:grok-4.3"], undefined);
+
+    // aiOrder=vercel,grok keeps Grok as fallback even with an explicit grokModel=grok-4.7; the fallback uses grok-4.7.
+    const r47 = await runScript({
+      loon: true,
+      store: {},
+      body: song,
+      argument: Object.assign({}, baseArg, { grokModel: "grok-4.7" }),
+      translateHandler: (req) => {
+        if (req.provider === "vercel") {
+          return { status: 429, body: JSON.stringify({ error: { message: "rate limited" } }) };
+        }
+        assert.strictEqual(req.provider, "grok");
+        assert.strictEqual(JSON.parse(req.body).model, "grok-4.7");
+        assert.deepStrictEqual(JSON.parse(req.body).reasoning, { effort: "low" });
+        return grokResponse('{"t":["Vercel限流轉Grok47"]}');
+      },
+    });
+    assert.deepStrictEqual(r47.requests.map((x) => x.provider), ["vercel", "grok"]);
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(r47.result.body)).lines[0].words,
+      "Vercel to Grok\nVercel限流轉Grok47  〔Grok grok-4.7〕",
+    );
+
+    // When Vercel succeeds, Grok is never called (Grok is a fallback, not the primary).
+    const rV = await runScript({
+      loon: true,
+      store: {},
+      body: song,
+      argument: Object.assign({}, baseArg, { grokModel: "grok-4.7" }),
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "vercel");
+        return { status: 200, body: JSON.stringify({ choices: [{ message: { content: '{"t":["Vercel成功"]}' } }] }) };
+      },
+    });
+    assert.deepStrictEqual(rV.requests.map((x) => x.provider), ["vercel"]);
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(rV.result.body)).lines[0].words,
+      "Vercel to Grok\nVercel成功  〔Vercel DeepSeek V4.1 Flash〕",
+    );
+
+    // Unknown provider names produce a config warning and are ignored, while valid entries still restrict the order.
+    const rWarn = await runScript({
+      loon: true,
+      store: {},
+      body: song,
+      argument: { showModel: "true", aiOrder: "vercel,bogus", vercelKey: "vck_ORDER", grokKey: grokSecret },
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "vercel");
+        assert.strictEqual(JSON.parse(req.body).model, "deepseek/deepseek-v4.1-flash-1214");
+        return { status: 200, body: JSON.stringify({ choices: [{ message: { content: '{"t":["未知供應商已忽略"]}' } }] }) };
+      },
+    });
+    assert.deepStrictEqual(rWarn.requests.map((x) => x.provider), ["vercel"]);
+    assert.ok(
+      rWarn.logs.some((l) => l.includes("config warning:") && l.includes("aiOrder has unknown provider(s): bogus")),
+      rWarn.logs.join("\n"),
+    );
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(rWarn.result.body)).lines[0].words,
+      "Vercel to Grok\n未知供應商已忽略  〔Vercel DeepSeek V4.1 Flash〕",
+    );
+  });
+
   await test("per-provider toggles disable providers without deleting keys across string, Loon boolean, QuanX prefs, and placeholders", async () => {
     const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "Toggle check")] });
     const allKeysQuery =
@@ -4449,7 +4590,8 @@ async function runTests() {
           return { status: 403, body: JSON.stringify({ error: { message: "API key invalid" } }) };
         }
         if (req.provider === "vercel") {
-          assert.strictEqual(req.timeout, 7000);
+          // Auto 4-tier: 12.5s AI deadline minus 2 downstream tiers * 2000ms reserve = ~8500ms.
+          assert.ok(req.timeout >= 8400 && req.timeout <= 8500, "expected ~8500ms, got " + req.timeout);
           assert.strictEqual(JSON.parse(req.body).model, "deepseek/deepseek-v4.1-flash-1214");
           return { status: 402, body: JSON.stringify({ error: { message: "credits exhausted" } }) };
         }
@@ -4566,7 +4708,8 @@ async function runTests() {
           return { status: 403, body: JSON.stringify({ error: { message: "Access denied" } }) };
         }
         if (req.provider === "vercel") {
-          assert.strictEqual(req.timeout, 7000);
+          // Auto 6-tier: 12.5s AI deadline minus 2 downstream tiers * 1600ms reserve = ~9300ms.
+          assert.ok(req.timeout >= 9200 && req.timeout <= 9300, "expected ~9300ms, got " + req.timeout);
           assert.strictEqual(JSON.parse(req.body).model, "deepseek/deepseek-v4.1-flash-1214");
           return { status: 402, body: JSON.stringify({ error: { message: "credits exhausted" } }) };
         }
