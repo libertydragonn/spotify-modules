@@ -109,6 +109,7 @@
 - 官方 Grok、OpenRouter 與 Cloudflare：`15s`。
 - 實際仍受層級預算限制：指定模型／`strictModel` 單獨使用時可吃滿各供應商上限（Vercel DeepSeek／Grok／OpenRouter／Cloudflare 為 15s）；自動模式受 12.5s AI 截止限制最多 12.5s。
 - **小型顯式接替鏈的 Grok 保留時間**：在指定模型／`strictModel` 模式且同時配置 Vercel→Grok（例如 `aiOrder=vercel,grok`，啟用的層級 ≤3）時，會替下游 Grok 保留 `7s`：Vercel 約可用 `10s`，Vercel 失敗後 Grok 約有 `7s`。若 Vercel 很快失敗（402／403／429），Grok 仍可用幾乎完整的 15s；若 Vercel 是慢慢逾時，Grok 只剩約 7s，長歌詞搭配 `grok-4.7` 可能仍偏慢，建議 fallback 用較快的 `grok-4.3`（`grokModel` 留空即預設）或只使用 Vercel。
+- **動態預留（依成功延遲保守微調）**：每個供應商「成功嘗試」的最近 5 次耗時會記錄在 `spotify_lyrics_ai_latency_v1`（只記成功，不記逾時／失敗，避免把故障誤當成正常速度）。當某下游供應商累積至少 3 個成功樣本，會以最近樣本的 p90 × 1.2 估計實際需要時間，再將該下游預留設為 `max(靜態預留 × 0.6, min(靜態預留, observed))`——也就是**只會下調、絕不高於原本靜態預留**，不會為了慢 fallback 反而壓縮主要供應商。例：Grok 最近 3 次成功都是 4s → 特別保留由 7s 降到 4.8s，Vercel 可用約 12.2s；若 Grok 樣本不足 3 次或較慢，維持原本 7s。日誌會顯示 `dynamic tier reserve: grok:grok-4.3=4800ms (base 7000ms, p90 4000ms x1.2, samples 3)`。
 - **內容／格式問題不冷卻**：模型輸出被截斷（`finishReason:length`）、內容過濾（`finishReason:content_filter`）、拒答（`AI refusal`）、只有思考內容、JSON 無法解析、行數不符或整批未翻譯，都視為模型輸出品質問題，不寫入供應商冷卻，直接往下一層或保留原文；只有 HTTP 狀態錯誤、逾時、配額與認證問題才會冷卻。
 - **層級保留預算**：每個下一級服務商各硬保留 `2.5s`；4 層同時啟用時每層 `2.0s`；6 層（Gemini＋DeepSeek 官方＋Grok 官方＋Vercel＋OpenRouter＋Cloudflare）同時啟用時每層 `1.6s`，自動模式最壞情況仍控制在 `12.5s` AI 預算內。
 - **冷卻時間**：

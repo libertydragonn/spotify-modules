@@ -5050,6 +5050,140 @@ async function runTests() {
     }
   });
 
+  await test("latency history lowers downstream reserve only after 3 successful samples, never exceeds the static base, and logs the adjustment", async () => {
+    const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "Dynamic budget")] });
+    let now = 1_700_000_000_000;
+    const store = {};
+    const grokArg = {
+      showModel: "true",
+      strictModel: "true",
+      cache: "false",
+      aiOrder: "grok",
+      grokKey: "xai-LAT",
+      grokModel: "grok-4.3",
+    };
+    // Three successful 4s Grok attempts populate the latency history.
+    for (let i = 0; i < 3; i++) {
+      const r = await runScript({
+        loon: true,
+        store,
+        body: song,
+        nowFn: () => now,
+        argument: grokArg,
+        translateHandler: (req) => {
+          assert.strictEqual(req.provider, "grok");
+          now += 4000;
+          return grokResponse('{"t":["快速Grok"]}');
+        },
+      });
+      assert.deepStrictEqual(r.requests.map((x) => x.provider), ["grok"]);
+    }
+    const latency = JSON.parse(store.spotify_lyrics_ai_latency_v1);
+    assert.strictEqual(latency.schema, 1);
+    assert.deepStrictEqual(latency.providers["grok:grok-4.3"].samples, [4000, 4000, 4000]);
+
+    const vercelGrokArg = {
+      showModel: "true",
+      strictModel: "true",
+      cache: "false",
+      aiOrder: "vercel,grok",
+      vercelKey: "vck_LAT",
+      vercelModel: "deepseek/deepseek-v4.1-flash-1214",
+      grokKey: "xai-LAT",
+      grokModel: "grok-4.3",
+    };
+    // Optimistic observed Grok latency (4s * 1.2 = 4800ms) lowers the special 7000ms reserve to 4800ms,
+    // giving Vercel 17s - 4800ms = ~12.2s instead of ~10s.
+    const r = await runScript({
+      loon: true,
+      store,
+      body: song,
+      nowFn: () => now,
+      argument: vercelGrokArg,
+      translateHandler: (req) => {
+        if (req.provider === "vercel") {
+          assert.ok(
+            req.timeout >= 12150 && req.timeout <= 12200,
+            "expected ~12200ms with dynamic Grok reserve, got " + req.timeout,
+          );
+          return { status: 402, body: JSON.stringify({ error: { message: "credits exhausted" } }) };
+        }
+        assert.strictEqual(req.provider, "grok");
+        now += 4000;
+        return grokResponse('{"t":["動態預留後Grok"]}');
+      },
+    });
+    assert.deepStrictEqual(r.requests.map((x) => x.provider), ["vercel", "grok"]);
+    assert.ok(
+      r.logs.some((l) =>
+        l.includes(
+          "dynamic tier reserve: grok:grok-4.3=4800ms (base 7000ms, p90 4000ms x1.2, samples 3)",
+        ),
+      ),
+      r.logs.join("\n"),
+    );
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(r.result.body)).lines[0].words,
+      "Dynamic budget\n動態預留後Grok  〔Grok 4.3〕",
+    );
+
+    // Fewer than 3 samples: keep the static 7000ms Grok reserve (~10s for Vercel).
+    const fewStore = {
+      spotify_lyrics_ai_latency_v1: JSON.stringify({
+        schema: 1,
+        providers: { "grok:grok-4.3": { samples: [4000, 4000] } },
+      }),
+    };
+    const rFew = await runScript({
+      loon: true,
+      store: fewStore,
+      body: song,
+      nowFn: () => now,
+      argument: vercelGrokArg,
+      translateHandler: (req) => {
+        if (req.provider === "vercel") {
+          assert.ok(
+            req.timeout >= 9900 && req.timeout <= 10000,
+            "expected ~10000ms with static reserve, got " + req.timeout,
+          );
+          return { status: 402, body: JSON.stringify({ error: { message: "credits exhausted" } }) };
+        }
+        now += 4000;
+        return grokResponse('{"t":["樣本不足用靜態"]}');
+      },
+    });
+    assert.deepStrictEqual(rFew.requests.map((x) => x.provider), ["vercel", "grok"]);
+    assert.ok(!rFew.logs.some((l) => l.includes("dynamic tier reserve")), rFew.logs.join("\n"));
+
+    // Slow observed Grok latency never increases the reserve above the static 7000ms base.
+    const slowStore = {
+      spotify_lyrics_ai_latency_v1: JSON.stringify({
+        schema: 1,
+        providers: { "grok:grok-4.3": { samples: [12000, 12000, 12000] } },
+      }),
+    };
+    const rSlow = await runScript({
+      loon: true,
+      store: slowStore,
+      body: song,
+      nowFn: () => now,
+      argument: vercelGrokArg,
+      translateHandler: (req) => {
+        if (req.provider === "vercel") {
+          assert.ok(
+            req.timeout >= 9900 && req.timeout <= 10000,
+            "expected ~10000ms (static base cap), got " + req.timeout,
+          );
+          return { status: 402, body: JSON.stringify({ error: { message: "credits exhausted" } }) };
+        }
+        now += 12000;
+        return grokResponse('{"t":["慢Grok不加大預留"]}');
+      },
+    });
+    assert.deepStrictEqual(rSlow.requests.map((x) => x.provider), ["vercel", "grok"]);
+    assert.ok(!rSlow.logs.some((l) => l.includes("dynamic tier reserve")), rSlow.logs.join("\n"));
+  });
+
   await test("skips redundant persistentStore writes on unchanged state and retains 20 songs under 48-entry / 7-day cache", async () => {
     const baseNow = 1_700_000_000_000;
     const futureCd = baseNow + 10 * 60 * 1000;

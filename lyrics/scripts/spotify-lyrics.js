@@ -6,7 +6,7 @@
  *   resolveAiConfig / buildAiProviders        provider toggles, explicit *Model, strictModel, aiOrder
  *   resolveTranslatedLines                    official-alt reuse, AI vs Google fallback, cache policy
  *   translateLinesWithAi                      per-provider attempts, skip reasons, recovery
- *   computeAiTierBudget / computeDownstreamReserveMs  time-budget policy (pure)
+ *   computeAiTierBudget / computeDownstreamReservePlan  time-budget policy (pure; plan uses latency stats)
  *   resolveAiFailurePolicy                    group-fatal/auth/daily/openrouter cooldown policy (pure)
  *   runAiChunk                                provider-specific HTTP request construction/parsing
  *   loadAiState / saveAiState                 version+fingerprint tagged cooldown persistence
@@ -122,10 +122,19 @@ const MAX_PARALLEL_BATCHES = 4;
 const PROVIDER_STORE_KEY = "spotify_lyrics_provider_v1";
 const PROVIDER_COOLDOWN_MS = 5 * 60 * 1000;
 const AI_STATE_STORE_KEY = "spotify_lyrics_ai_state_v1";
+const AI_LATENCY_STORE_KEY = "spotify_lyrics_ai_latency_v1";
+const AI_LATENCY_SCHEMA = 1;
+const AI_LATENCY_MAX_SAMPLES = 5;
+const AI_LATENCY_MIN_SAMPLES = 3;
+const AI_LATENCY_FACTOR = 1.2;
+const AI_LATENCY_MIN_RESERVE_MS = 1500;
+const AI_LATENCY_MAX_RESERVE_MS = 12000;
+const AI_LATENCY_MIN_BASE_RATIO = 0.6;
+const AI_LATENCY_MAX_PROVIDERS = 24;
 // Bump SCRIPT_VERSION on every behavior change: stored AI cooldowns from an older script (or from a
 // different provider/model configuration) are ignored automatically, so updating the module never
 // leaves the user stuck on a stale cooldown unless they explicitly want to keep it.
-const SCRIPT_VERSION = "2026-12-27.11";
+const SCRIPT_VERSION = "2026-12-27.12";
 const AI_STATE_SCHEMA = 2;
 const AI_COOLDOWN_MS = 5 * 60 * 1000;
 const AI_OPENROUTER_429_COOLDOWN_MS = 60 * 1000;
@@ -1377,6 +1386,65 @@ function saveProviderState(state) {
   writeStore(PROVIDER_STORE_KEY, next);
 }
 
+function loadAiLatencyStats() {
+  const stats = { schema: AI_LATENCY_SCHEMA, providers: {} };
+  const raw = readStore(AI_LATENCY_STORE_KEY);
+  if (!raw) return stats;
+  try {
+    const parsed = JSON.parse(raw);
+    if (
+      !parsed ||
+      typeof parsed !== "object" ||
+      parsed.schema !== AI_LATENCY_SCHEMA ||
+      !parsed.providers ||
+      typeof parsed.providers !== "object"
+    ) {
+      return stats;
+    }
+    const names = Object.keys(parsed.providers);
+    for (let i = 0; i < names.length; i++) {
+      const entry = parsed.providers[names[i]];
+      if (!entry || !Array.isArray(entry.samples)) continue;
+      const samples = [];
+      for (let j = 0; j < entry.samples.length; j++) {
+        const n = entry.samples[j];
+        if (typeof n === "number" && n > 0 && n < 1e9) samples.push(Math.min(60000, Math.round(n)));
+      }
+      if (samples.length > 0) {
+        stats.providers[names[i]] = { samples: samples.slice(-AI_LATENCY_MAX_SAMPLES) };
+      }
+    }
+  } catch (e) {}
+  return stats;
+}
+
+function saveAiLatencyStats(stats) {
+  if (!stats || !stats.providers) return;
+  const names = Object.keys(stats.providers);
+  if (names.length > AI_LATENCY_MAX_PROVIDERS) {
+    const keep = names.slice(names.length - AI_LATENCY_MAX_PROVIDERS);
+    const trimmed = {};
+    for (let i = 0; i < keep.length; i++) trimmed[keep[i]] = stats.providers[keep[i]];
+    stats.providers = trimmed;
+  }
+  const next = JSON.stringify({ schema: AI_LATENCY_SCHEMA, providers: stats.providers });
+  if (readStore(AI_LATENCY_STORE_KEY) === next) return;
+  writeStore(AI_LATENCY_STORE_KEY, next);
+}
+
+function recordAiProviderLatency(providerName, elapsedMs) {
+  if (!providerName || typeof elapsedMs !== "number" || !(elapsedMs > 0)) return;
+  const ms = Math.min(60000, Math.max(1, Math.round(elapsedMs)));
+  const stats = loadAiLatencyStats();
+  const entry = stats.providers[providerName] || { samples: [] };
+  // Re-insert so the bounding of provider entries drops the least recently used ones.
+  delete stats.providers[providerName];
+  entry.samples.push(ms);
+  if (entry.samples.length > AI_LATENCY_MAX_SAMPLES) entry.samples = entry.samples.slice(-AI_LATENCY_MAX_SAMPLES);
+  stats.providers[providerName] = entry;
+  saveAiLatencyStats(stats);
+}
+
 function buildAiStateFingerprint(aiConfig, aiProviders) {
   const parts = [
     "schema=" + AI_STATE_SCHEMA,
@@ -2600,52 +2668,114 @@ function countAvailableTiers(aiProviders, aiState, now) {
   return count;
 }
 
-function listDownstreamAvailableTiers(aiProviders, currentIndex, aiState, now) {
+function listDownstreamAvailableProviders(aiProviders, currentIndex, aiState, now) {
   const currentType = aiProviders[currentIndex].type;
   const seen = Object.create(null);
-  const types = [];
+  const providers = [];
   for (let j = currentIndex + 1; j < aiProviders.length; j++) {
     const p = aiProviders[j];
     if (p.type === currentType || seen[p.type]) continue;
     const exp = aiState.cooldowns[p.name];
     if (typeof exp === "number" && exp > now) continue;
     seen[p.type] = true;
-    types.push(p.type);
+    providers.push(p);
   }
-  return types;
+  return providers;
+}
+
+function listDownstreamAvailableTiers(aiProviders, currentIndex, aiState, now) {
+  return listDownstreamAvailableProviders(aiProviders, currentIndex, aiState, now).map(function (p) {
+    return p.type;
+  });
 }
 
 function countDownstreamAvailableTiers(aiProviders, currentIndex, aiState, now) {
-  return listDownstreamAvailableTiers(aiProviders, currentIndex, aiState, now).length;
+  return listDownstreamAvailableProviders(aiProviders, currentIndex, aiState, now).length;
 }
 
 function computeAiTierBudget(aiProviders, aiState, now, aiDeadline, aiConfig) {
-  const tierBudget = computeAiTierBudget(aiProviders, aiState, now, aiDeadline, aiConfig);
-  const activeTiers = tierBudget.activeTiers;
-  const tierReserveUnit = tierBudget.tierReserveUnit;
-  const minTierAttemptMs = tierBudget.minTierAttemptMs;
-  const explicitMode = tierBudget.explicitMode;
+  const initialAiBudget = Math.max(0, aiDeadline - now);
+  const activeTiers = countAvailableTiers(aiProviders, aiState, now);
+  const baseTierReserve =
+    activeTiers >= 6 ? AI_TIER_RESERVE_6_MS : activeTiers >= 4 ? AI_TIER_RESERVE_4_MS : AI_TIER_RESERVE_MS;
+  const tierReserveUnit = Math.min(baseTierReserve, Math.floor(initialAiBudget / Math.max(3, activeTiers)));
+  const minTierAttemptMs = Math.max(MIN_REMAINING_MS, Math.min(AI_MIN_TIER_ATTEMPT_MS, tierReserveUnit));
+  const explicitMode = Boolean(aiConfig && (aiConfig.strictModel || aiConfig.hasExplicitModel));
   return {
-    initialAiBudget,
-    activeTiers,
-    baseTierReserve,
-    tierReserveUnit,
-    minTierAttemptMs,
-    explicitMode,
+    initialAiBudget: initialAiBudget,
+    activeTiers: activeTiers,
+    baseTierReserve: baseTierReserve,
+    tierReserveUnit: tierReserveUnit,
+    minTierAttemptMs: minTierAttemptMs,
+    explicitMode: explicitMode,
   };
 }
 
-function computeDownstreamReserveMs(downstreamTypes, tierReserveUnit, explicitMode, activeTiers) {
+function computeObservedReserve(providerName, baseReserve, latencyStats) {
+  const entry =
+    latencyStats && latencyStats.providers && latencyStats.providers[providerName]
+      ? latencyStats.providers[providerName]
+      : null;
+  const samples = entry && Array.isArray(entry.samples) ? entry.samples : [];
+  if (samples.length < AI_LATENCY_MIN_SAMPLES) return null;
+  const sorted = samples.slice().sort(function (a, b) {
+    return a - b;
+  });
+  const idx = Math.max(0, Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.9) - 1));
+  const p90 = sorted[idx];
+  const observed = Math.min(
+    AI_LATENCY_MAX_RESERVE_MS,
+    Math.max(AI_LATENCY_MIN_RESERVE_MS, Math.round(p90 * AI_LATENCY_FACTOR)),
+  );
+  // Dynamic adjustment only lowers the static reserve (never raises it), so the primary provider
+  // never gets less time than before while the fallback gets a data-backed window.
+  const reserve = Math.max(Math.round(baseReserve * AI_LATENCY_MIN_BASE_RATIO), Math.min(baseReserve, observed));
+  return { reserve: reserve, p90: p90, samples: samples.length };
+}
+
+function computeDownstreamReservePlan(downstreamProviders, tierReserveUnit, explicitMode, activeTiers, latencyStats) {
   let reserveMs = 0;
-  for (let d = 0; d < downstreamTypes.length; d++) {
-    let reserve = tierReserveUnit;
-    if (explicitMode && activeTiers <= 3 && downstreamTypes[d] === "grok") {
+  const parts = [];
+  const dynamicParts = [];
+  for (let d = 0; d < downstreamProviders.length; d++) {
+    const item = downstreamProviders[d];
+    const type = typeof item === "string" ? item : item.type;
+    const name = typeof item === "string" ? "" : item.name;
+    let base = tierReserveUnit;
+    if (explicitMode && activeTiers <= 3 && type === "grok") {
       // Small explicit chain (e.g. aiOrder=vercel,grok): keep a realistic window for Grok.
-      reserve = Math.max(reserve, AI_GROK_FALLBACK_RESERVE_MS);
+      base = Math.max(base, AI_GROK_FALLBACK_RESERVE_MS);
+    }
+    let reserve = base;
+    if (name) {
+      const observed = computeObservedReserve(name, base, latencyStats);
+      if (observed && observed.reserve !== base) {
+        reserve = observed.reserve;
+        dynamicParts.push(
+          name +
+            "=" +
+            reserve +
+            "ms (base " +
+            base +
+            "ms, p90 " +
+            observed.p90 +
+            "ms x" +
+            AI_LATENCY_FACTOR +
+            ", samples " +
+            observed.samples +
+            ")",
+        );
+      }
     }
     reserveMs += reserve;
+    parts.push(type + "=" + reserve + "ms");
   }
-  return reserveMs;
+  return {
+    reserveMs: reserveMs,
+    detail: parts.join(", "),
+    dynamicDetail: dynamicParts.join("; "),
+    dynamic: dynamicParts.length > 0,
+  };
 }
 
 function isProviderGroupFatalError(provider, status, msg) {
@@ -2751,13 +2881,12 @@ async function translateLinesWithAi(
   const failures = [];
   const skippedGroups = Object.create(null);
   let heavyGeminiTimedOut = false;
-  const initialAiBudget = Math.max(0, aiDeadline - now);
-  const activeTiers = countAvailableTiers(aiProviders, aiState, now);
-  const baseTierReserve =
-    activeTiers >= 6 ? AI_TIER_RESERVE_6_MS : activeTiers >= 4 ? AI_TIER_RESERVE_4_MS : AI_TIER_RESERVE_MS;
-  const tierReserveUnit = Math.min(baseTierReserve, Math.floor(initialAiBudget / Math.max(3, activeTiers)));
-  const minTierAttemptMs = Math.max(MIN_REMAINING_MS, Math.min(AI_MIN_TIER_ATTEMPT_MS, tierReserveUnit));
-  const explicitMode = Boolean(aiConfig && (aiConfig.strictModel || aiConfig.hasExplicitModel));
+  const tierBudget = computeAiTierBudget(aiProviders, aiState, now, aiDeadline, aiConfig);
+  const activeTiers = tierBudget.activeTiers;
+  const tierReserveUnit = tierBudget.tierReserveUnit;
+  const minTierAttemptMs = tierBudget.minTierAttemptMs;
+  const explicitMode = tierBudget.explicitMode;
+  const aiLatencyStats = loadAiLatencyStats();
 
   for (let i = 0; i < aiProviders.length; i++) {
     const provider = aiProviders[i];
@@ -2785,9 +2914,19 @@ async function translateLinesWithAi(
       failures.push("AI budget exceeded");
       break;
     }
-    const downstreamTypes = listDownstreamAvailableTiers(aiProviders, i, aiState, nowCheck);
-    const downstreamTiers = downstreamTypes.length;
-    const downstreamReserveMs = computeDownstreamReserveMs(downstreamTypes, tierReserveUnit, explicitMode, activeTiers);
+    const downstreamProviders = listDownstreamAvailableProviders(aiProviders, i, aiState, nowCheck);
+    const downstreamTiers = downstreamProviders.length;
+    const downstreamPlan = computeDownstreamReservePlan(
+      downstreamProviders,
+      tierReserveUnit,
+      explicitMode,
+      activeTiers,
+      aiLatencyStats,
+    );
+    const downstreamReserveMs = downstreamPlan.reserveMs;
+    if (downstreamPlan.dynamic) {
+      console.log("spotify-lyrics: dynamic tier reserve: " + downstreamPlan.dynamicDetail);
+    }
     const tierDeadline =
       downstreamTiers > 0 ? Math.max(nowCheck, aiDeadline - downstreamReserveMs) : aiDeadline;
     if (downstreamTiers > 0 && tierDeadline - nowCheck < minTierAttemptMs) {
@@ -2797,14 +2936,13 @@ async function translateLinesWithAi(
           minTierAttemptMs +
           "ms, " +
           Math.max(0, tierDeadline - nowCheck) +
-          "ms left after reserving " +
-          downstreamReserveMs +
-          "ms for " +
-          downstreamTypes.join(",") +
+          "ms left; plan: " +
+          downstreamPlan.detail +
           ")",
       );
       continue;
     }
+    const providerStartedAt = Date.now();
     const providerMap = new Map();
     try {
       for (let c = 0; c < chunks.length; c++) {
@@ -2823,6 +2961,9 @@ async function translateLinesWithAi(
         }
         if (providerMap.get(uniqueLines[k]) !== uniqueLines[k]) changed = true;
       }
+      // Record only successful attempts: failures/timeouts are handled by cooldowns and must not
+      // inflate the reserve estimate for a provider that may simply be down.
+      recordAiProviderLatency(provider.name, Date.now() - providerStartedAt);
       const servedProviderName =
         provider.type === "openrouter" && provider.servedModel
           ? "openrouter:" + provider.servedModel
