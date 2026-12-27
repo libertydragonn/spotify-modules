@@ -9,14 +9,16 @@
  *   translation button. Optional mode=native injects BCP-47 tags into alternatives (field 9)
  *   and translation_languages (field 19).
  * - Optional BYOK AI LLM translation chain (strict priority order, per-provider toggles
- *   useGemini/useVercel/useOpenrouter/useCloudflare let you disable any provider without deleting
- *   its saved key; falls back seamlessly to free Google Translate whenever unconfigured, disabled,
- *   rate-limited, blocked, invalid, or timed out):
+ *   useGemini/useDeepseek/useGrok/useVercel/useOpenrouter/useCloudflare let you disable any provider
+ *   without deleting its saved key; falls back seamlessly to free Google Translate whenever
+ *   unconfigured, disabled, rate-limited, blocked, invalid, or timed out):
  *     1. Google Gemini (useGemini + geminiKey): gemini-helium -> gemini-4-hydrogen -> gemini-3.5-flash-lite -> gemini-3.1-flash-lite (LOW thinking on gemini-4-*, MINIMAL on helium/3.*)
- *     2. Vercel AI Gateway (useVercel + vercelKey, optional vercelModel): quality-first affordable Free-Tier priority deepseek/deepseek-v4.1-flash-1214 -> google/gemini-2.5-flash-lite -> openai/gpt-5-nano -> openai/gpt-4.1-nano via https://ai-gateway.vercel.sh/v1/chat/completions
- *     3. OpenRouter free (useOpenrouter + openrouterKey): openrouter/free
- *     4. Cloudflare Workers AI free (useCloudflare + cfAccountId + cfToken): @cf/meta/llama-3.3-70b-instruct-fp8-fast
- *     5. Free Google Translate fallback: android-at POST -> ios-it -> dict-chrome-ex -> gtx
+ *     2. Official DeepSeek (useDeepseek + deepseekKey, optional deepseekModel): optional custom model -> deepseek-flash (non-thinking JSON mode) via https://api.deepseek.com/chat/completions
+ *     3. Official Grok (useGrok + grokKey, optional grokModel): grok-4.3 (Grok Responses API; reasoning none on 4.3, low on 4.5-4.7; JSON output; store false) via https://api.grok.com/v1/responses
+ *     4. Vercel AI Gateway (useVercel + vercelKey, optional vercelModel): quality-first affordable Free-Tier priority deepseek/deepseek-v4.1-flash-1214 -> google/gemini-2.5-flash-lite -> openai/gpt-5-nano -> openai/gpt-4.1-nano via https://ai-gateway.vercel.sh/v1/chat/completions
+ *     5. OpenRouter free (useOpenrouter + openrouterKey): openrouter/free
+ *     6. Cloudflare Workers AI free (useCloudflare + cfAccountId + cfToken): @cf/meta/llama-3.3-70b-instruct-fp8-fast
+ *     7. Free Google Translate fallback: android-at POST -> ios-it -> dict-chrome-ex -> gtx
  * - Optional showModel flag appends a compact model badge (e.g. 〔Gemini Helium〕) to the first
  *   translated lyric line only (no duplication on repeated lines or preview_lines). Optional cache
  *   flag (default true; false disables and clears spotify_lyrics_cache_v1).
@@ -75,8 +77,10 @@ const AI_TOTAL_MS = 14500;
 const AI_GOOGLE_RESERVE_MS = 2000;
 const AI_HEAVY_GEMINI_REQ_MS = 4000;
 const AI_REQ_MS = 5000;
-const AI_DEEPSEEK_REQ_MS = 7000;
+const AI_EXTENDED_REQ_MS = 7000;
 const AI_TIER_RESERVE_MS = 2500;
+const AI_TIER_RESERVE_4_MS = 2000;
+const AI_TIER_RESERVE_6_MS = 1600;
 const AI_MIN_TIER_ATTEMPT_MS = 1200;
 const HEDGE_DELAY_MS = 450;
 const MIN_REMAINING_MS = 250;
@@ -91,6 +95,8 @@ const AI_ERR_COOLDOWN_MS = 5 * 60 * 1000;
 const AI_MAX_LINES = 120;
 const AI_MAX_CHARS = 6000;
 const DEFAULT_GEMINI_MODELS = ["gemini-helium", "gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
+const DEFAULT_DEEPSEEK_MODELS = ["deepseek-flash"];
+const DEFAULT_GROK_MODELS = ["grok-4.3"];
 const DEFAULT_VERCEL_MODELS = [
   "deepseek/deepseek-v4.1-flash-1214",
   "google/gemini-2.5-flash-lite",
@@ -100,6 +106,8 @@ const DEFAULT_VERCEL_MODELS = [
 const DEFAULT_OPENROUTER_MODEL = "openrouter/free";
 const DEFAULT_CF_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const GEMINI_MODEL_RE = /^[A-Za-z0-9._-]+$/;
+const DEEPSEEK_MODEL_RE = /^[A-Za-z0-9._-]+$/;
+const GROK_MODEL_RE = /^[A-Za-z0-9._-]+$/;
 const VERCEL_MODEL_RE = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._:/-]+$/;
 const EXPENSIVE_VERCEL_MODEL_RE =
   /^(?:openai\/gpt-4o(?:$|-(?!mini\b))|openai\/gpt-4\.1(?:-fast)?$|openai\/gpt-4\.5|openai\/gpt-5(?:\.\d+)?(?:$|-(?!nano\b|mini\b))|openai\/gpt-6|openai\/o[134](?:$|-(?!mini\b))|anthropic\/claude-(?:opus|sonnet)|google\/gemini-(?:(?:2\.5|3(?:\.\d+)?|4(?:\.\d+)?)-pro|4-neon|helium|4-hydrogen)|alibaba\/qwen[\d.]*-max)/i;
@@ -703,6 +711,8 @@ function resolveClearCacheToken() {
 
 function resolveAiConfig() {
   const rawGeminiModel = readConfigSecret("geminiModel", "spotify_lyrics_gemini_model");
+  const rawDeepseekModel = readConfigSecret("deepseekModel", "spotify_lyrics_deepseek_model");
+  const rawGrokModel = readConfigSecret("grokModel", "spotify_lyrics_grok_model");
   const rawVercelModel = readConfigSecret("vercelModel", "spotify_lyrics_vercel_model");
   const rawOpenRouterModel = readConfigSecret("openrouterModel", "spotify_lyrics_openrouter_model");
   const rawCfAccountId = readConfigSecret("cfAccountId", "spotify_lyrics_cf_account_id");
@@ -711,6 +721,12 @@ function resolveAiConfig() {
     useGemini: resolveBoolSetting("useGemini", "spotify_lyrics_use_gemini", DEFAULT_USE_AI_PROVIDER),
     geminiKey: readConfigSecret("geminiKey", "spotify_lyrics_gemini_key"),
     geminiModel: GEMINI_MODEL_RE.test(rawGeminiModel) ? rawGeminiModel : "",
+    useDeepseek: resolveBoolSetting("useDeepseek", "spotify_lyrics_use_deepseek", DEFAULT_USE_AI_PROVIDER),
+    deepseekKey: readConfigSecret("deepseekKey", "spotify_lyrics_deepseek_key"),
+    deepseekModel: DEEPSEEK_MODEL_RE.test(rawDeepseekModel) ? rawDeepseekModel : "",
+    useGrok: resolveBoolSetting("useGrok", "spotify_lyrics_use_grok", DEFAULT_USE_AI_PROVIDER),
+    grokKey: readConfigSecret("grokKey", "spotify_lyrics_grok_key"),
+    grokModel: GROK_MODEL_RE.test(rawGrokModel) ? rawGrokModel : "",
     useVercel: resolveBoolSetting("useVercel", "spotify_lyrics_use_vercel", DEFAULT_USE_AI_PROVIDER),
     vercelKey: readConfigSecret("vercelKey", "spotify_lyrics_vercel_key"),
     vercelModel: VERCEL_MODEL_RE.test(rawVercelModel) ? rawVercelModel : "",
@@ -728,6 +744,8 @@ function collectAiConfigWarnings(aiConfig) {
   const warnings = [];
   const fields = [
     ["geminiKey", "spotify_lyrics_gemini_key", !aiConfig || aiConfig.useGemini !== false],
+    ["deepseekKey", "spotify_lyrics_deepseek_key", !aiConfig || aiConfig.useDeepseek !== false],
+    ["grokKey", "spotify_lyrics_grok_key", !aiConfig || aiConfig.useGrok !== false],
     ["vercelKey", "spotify_lyrics_vercel_key", !aiConfig || aiConfig.useVercel !== false],
     ["openrouterKey", "spotify_lyrics_openrouter_key", !aiConfig || aiConfig.useOpenrouter !== false],
     ["cfAccountId", "spotify_lyrics_cf_account_id", !aiConfig || aiConfig.useCloudflare !== false],
@@ -791,6 +809,26 @@ function buildAiProviders(aiConfig) {
       list.push({ type: "gemini", name: "gemini:" + models[i], model: models[i] });
     }
   }
+  if (aiConfig.useDeepseek !== false && aiConfig.deepseekKey) {
+    const deepseekModels = [];
+    if (aiConfig.deepseekModel) deepseekModels.push(aiConfig.deepseekModel);
+    for (let i = 0; i < DEFAULT_DEEPSEEK_MODELS.length; i++) {
+      if (deepseekModels.indexOf(DEFAULT_DEEPSEEK_MODELS[i]) === -1) deepseekModels.push(DEFAULT_DEEPSEEK_MODELS[i]);
+    }
+    for (let i = 0; i < deepseekModels.length; i++) {
+      list.push({ type: "deepseek", name: "deepseek:" + deepseekModels[i], model: deepseekModels[i] });
+    }
+  }
+  if (aiConfig.useGrok !== false && aiConfig.grokKey) {
+    const grokModels = [];
+    if (aiConfig.grokModel) grokModels.push(aiConfig.grokModel);
+    for (let i = 0; i < DEFAULT_GROK_MODELS.length; i++) {
+      if (grokModels.indexOf(DEFAULT_GROK_MODELS[i]) === -1) grokModels.push(DEFAULT_GROK_MODELS[i]);
+    }
+    for (let i = 0; i < grokModels.length; i++) {
+      list.push({ type: "grok", name: "grok:" + grokModels[i], model: grokModels[i] });
+    }
+  }
   if (aiConfig.useVercel !== false && aiConfig.vercelKey) {
     const vercelModels = [];
     if (aiConfig.vercelModel) vercelModels.push(aiConfig.vercelModel);
@@ -821,7 +859,15 @@ function buildAiProviders(aiConfig) {
 function sanitizeLogText(msg, aiConfig) {
   let out = String(msg || "");
   if (!aiConfig) return out;
-  const secrets = [aiConfig.geminiKey, aiConfig.vercelKey, aiConfig.openrouterKey, aiConfig.cfToken, aiConfig.cfAccountId];
+  const secrets = [
+    aiConfig.geminiKey,
+    aiConfig.deepseekKey,
+    aiConfig.grokKey,
+    aiConfig.vercelKey,
+    aiConfig.openrouterKey,
+    aiConfig.cfToken,
+    aiConfig.cfAccountId,
+  ];
   for (let i = 0; i < secrets.length; i++) {
     const s = secrets[i];
     if (s) out = out.split(s).join("[redacted]");
@@ -1733,7 +1779,7 @@ async function translateLines(uniqueLines, sourceLang, googleLang, deadline, cac
 }
 
 // ---------------------------------------------------------------------------------------------------
-// Optional BYOK AI LLM translation helpers (Gemini -> OpenRouter -> Cloudflare Workers AI).
+// Optional BYOK AI LLM translation helpers (Gemini -> official DeepSeek -> official Grok -> Vercel -> OpenRouter -> Cloudflare).
 
 function targetLanguageName(targetLang) {
   const canonical = canonicalLang(targetLang);
@@ -1825,6 +1871,49 @@ function extractOpenAiText(bodyText, label) {
   throw new Error("empty " + label + " response");
 }
 
+function extractGrokResponseText(bodyText) {
+  const data = JSON.parse(bodyText);
+  if (data && data.error) {
+    const err = data.error;
+    throw new Error(typeof err === "string" ? err : err.message || "Grok API error");
+  }
+  if (data && data.status === "incomplete") {
+    const details = data.incomplete_details;
+    const reason =
+      details && typeof details === "object"
+        ? details.reason || details.message || JSON.stringify(details)
+        : String(details || "incomplete");
+    throw makeControlError("grok response incomplete: " + reason, true);
+  }
+  let text = data && typeof data.output_text === "string" ? data.output_text : "";
+  if (!text.trim() && data && Array.isArray(data.output)) {
+    const parts = [];
+    for (let i = 0; i < data.output.length; i++) {
+      const item = data.output[i];
+      if (!item || typeof item !== "object") continue;
+      if (item.type !== "message" && item.role !== "assistant") continue;
+      if (typeof item.content === "string") {
+        parts.push(item.content);
+        continue;
+      }
+      if (!Array.isArray(item.content)) continue;
+      for (let j = 0; j < item.content.length; j++) {
+        const part = item.content[j];
+        if (part && (part.type === "output_text" || part.type === "text") && typeof part.text === "string") {
+          parts.push(part.text);
+        }
+      }
+    }
+    text = parts.join("");
+  }
+  if (!text.trim() && data && Array.isArray(data.choices) && data.choices[0] && data.choices[0].message) {
+    const msg = data.choices[0].message;
+    if (typeof msg.content === "string") text = msg.content;
+  }
+  if (!text.trim()) throw new Error("empty grok response");
+  return text;
+}
+
 function parseAiTranslationArray(rawText, batch, transMap) {
   let cleaned = String(rawText || "").replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
   const fenceMatch = /```(?:json)?\s*([\s\S]*?)\s*```/i.exec(cleaned);
@@ -1903,8 +1992,9 @@ function isHeavyGeminiModel(provider) {
 
 function getAiRequestTimeoutMs(provider) {
   if (isHeavyGeminiModel(provider)) return AI_HEAVY_GEMINI_REQ_MS;
+  if (provider && (provider.type === "deepseek" || provider.type === "grok")) return AI_EXTENDED_REQ_MS;
   if (provider && provider.type === "vercel" && /^deepseek\/deepseek-v4\.1-flash(?:$|-)/i.test(provider.model || "")) {
-    return AI_DEEPSEEK_REQ_MS;
+    return AI_EXTENDED_REQ_MS;
   }
   return AI_REQ_MS;
 }
@@ -1968,6 +2058,54 @@ async function runAiChunk(provider, chunk, sourceLang, targetLang, aiConfig, aiD
     } else if (/^deepseek\/deepseek-v4/i.test(provider.model)) {
       payload.reasoning_effort = "none";
     }
+  } else if (provider.type === "deepseek") {
+    url = "https://api.deepseek.com/chat/completions";
+    headers = {
+      "Content-Type": "application/json; charset=UTF-8",
+      Authorization: "Bearer " + aiConfig.deepseekKey,
+    };
+    payload = {
+      model: provider.model,
+      messages: [
+        { role: "system", content: prompts.systemPrompt },
+        { role: "user", content: prompts.userPrompt },
+      ],
+      max_tokens: 4096,
+      response_format: { type: "json_object" },
+      thinking: { type: "disabled" },
+    };
+  } else if (provider.type === "grok") {
+    url = "https://api.grok.com/v1/responses";
+    headers = {
+      "Content-Type": "application/json; charset=UTF-8",
+      Authorization: "Bearer " + aiConfig.grokKey,
+    };
+    payload = {
+      model: provider.model,
+      input: [
+        { role: "system", content: prompts.systemPrompt },
+        { role: "user", content: prompts.userPrompt },
+      ],
+      max_output_tokens: 4096,
+      store: false,
+      text: {
+        format: {
+          type: "json_schema",
+          name: "lyrics_translation",
+          schema: {
+            type: "object",
+            properties: { t: { type: "array", items: { type: "string" } } },
+            required: ["t"],
+            additionalProperties: false,
+          },
+        },
+      },
+    };
+    if (/^grok-4\.3(?:$|-)/i.test(provider.model)) {
+      payload.reasoning = { effort: "none" };
+    } else if (/^grok-4\.(?:5|6|7)(?:$|-)/i.test(provider.model)) {
+      payload.reasoning = { effort: "low" };
+    }
   } else if (provider.type === "openrouter") {
     url = "https://openrouter.ai/api/v1/chat/completions";
     headers = {
@@ -2017,6 +2155,8 @@ async function runAiChunk(provider, chunk, sourceLang, targetLang, aiConfig, aiD
   const text =
     provider.type === "gemini"
       ? extractGeminiText(rawBody)
+      : provider.type === "grok"
+        ? extractGrokResponseText(rawBody)
       : extractOpenAiText(rawBody, provider.type);
   const batchMap = new Map();
   parseAiTranslationArray(text, chunk, batchMap);
@@ -2096,6 +2236,9 @@ function isProviderGroupFatalError(provider, status, msg) {
     }
     return false;
   }
+  if (provider.type === "deepseek" || provider.type === "grok") {
+    return status === 401 || status === 402 || status === 403;
+  }
   return false;
 }
 
@@ -2125,7 +2268,8 @@ async function translateLinesWithAi(
   let heavyGeminiTimedOut = false;
   const initialAiBudget = Math.max(0, aiDeadline - now);
   const activeTiers = countAvailableTiers(aiProviders, aiState, now);
-  const baseTierReserve = activeTiers >= 4 ? 2000 : AI_TIER_RESERVE_MS;
+  const baseTierReserve =
+    activeTiers >= 6 ? AI_TIER_RESERVE_6_MS : activeTiers >= 4 ? AI_TIER_RESERVE_4_MS : AI_TIER_RESERVE_MS;
   const tierReserveUnit = Math.min(baseTierReserve, Math.floor(initialAiBudget / Math.max(3, activeTiers)));
   const minTierAttemptMs = Math.max(MIN_REMAINING_MS, Math.min(AI_MIN_TIER_ATTEMPT_MS, tierReserveUnit));
 
@@ -2319,7 +2463,7 @@ async function resolveTranslatedLines(
     }
   }
 
-  // Step C: try configured AI LLM chain first (Gemini -> Vercel -> OpenRouter -> Cloudflare), then free Google Translate.
+  // Step C: try configured AI LLM chain first (Gemini -> official DeepSeek -> official Grok -> Vercel -> OpenRouter -> Cloudflare), then free Google Translate.
   const unique = collectUniqueLines(originalLines);
   if (unique.length === 0 || !canTranslateAny(unique)) {
     return { skip: true, reason: "no translatable lines" };
@@ -2454,6 +2598,10 @@ function formatModelBadge(providerName, cachedBy, sourceNote) {
   else if (eff === "gemini:gemini-3.5-flash-lite") label = "Gemini 3.5 Flash-Lite";
   else if (eff === "gemini:gemini-3.1-flash-lite") label = "Gemini 3.1 Flash-Lite";
   else if (eff.indexOf("gemini:") === 0) label = "Gemini " + eff.slice(7);
+  else if (eff === "deepseek:deepseek-flash") label = "DeepSeek V4.1 Flash";
+  else if (eff.indexOf("deepseek:") === 0) label = "DeepSeek " + eff.slice(9);
+  else if (eff === "grok:grok-4.3") label = "Grok 4.3";
+  else if (eff.indexOf("grok:") === 0) label = "Grok " + eff.slice(5);
   else if (eff === "vercel:deepseek/deepseek-v4.1-flash-1214") label = "Vercel DeepSeek V4.1 Flash";
   else if (eff === "vercel:google/gemini-2.5-flash-lite") label = "Vercel Gemini 2.5 Lite";
   else if (eff === "vercel:openai/gpt-5-nano") label = "Vercel GPT-5 Nano";

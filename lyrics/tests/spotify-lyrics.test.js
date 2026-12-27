@@ -181,6 +181,8 @@ function providerOf(url) {
     return "gemini:" + (m ? decodeURIComponent(m[1]) : "unknown");
   }
   if (url.includes("ai-gateway.vercel.sh")) return "vercel";
+  if (url.includes("api.deepseek.com")) return "deepseek";
+  if (url.includes("api.grok.com") || url.includes("api.x.ai")) return "grok";
   if (url.includes("openrouter.ai")) return "openrouter";
   if (url.includes("api.cloudflare.com")) return "cloudflare";
   if (url.includes("clients5.google.com")) return "dict-chrome-ex";
@@ -198,6 +200,31 @@ function defaultGoogleBody(provider, q, transform = (l) => "[T]" + l) {
     return JSON.stringify({ sentences: [{ orig: q, trans: translated }] });
   }
   return JSON.stringify([[[translated, q]]]);
+}
+
+function grokResponse(text) {
+  return {
+    status: 200,
+    body: JSON.stringify({
+      id: "resp_test",
+      object: "response",
+      status: "completed",
+      output: [
+        {
+          type: "reasoning",
+          id: "rs_test",
+          summary: [{ type: "summary_text", text: "internal reasoning must be ignored" }],
+        },
+        {
+          type: "message",
+          id: "msg_test",
+          role: "assistant",
+          status: "completed",
+          content: [{ type: "output_text", text, annotations: [] }],
+        },
+      ],
+    }),
+  };
 }
 
 function runScript({
@@ -3055,6 +3082,232 @@ async function runTests() {
     );
   });
 
+  await test("official DeepSeek and Grok APIs: priority, request formats, badges, model overrides, error redaction, and group fallbacks", async () => {
+    const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "Official providers")] });
+    const deepseekSecret = "sk-ds-SUPER_SECRET_123";
+    const grokSecret = "xai-SUPER_SECRET_456";
+
+    // DeepSeek official is tried before Grok official and before Vercel when its key is present.
+    const store = {};
+    const rDS = await runScript({
+      store,
+      body: song,
+      argument: {
+        showModel: "true",
+        geminiKey: "",
+        deepseekKey: deepseekSecret,
+        grokKey: grokSecret,
+        vercelKey: "vck_SHOULD_NOT_RUN",
+        openrouterKey: "sk-or-SHOULD_NOT_RUN",
+      },
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "deepseek");
+        assert.strictEqual(req.url, "https://api.deepseek.com/chat/completions");
+        assert.strictEqual(req.headers.Authorization, "Bearer " + deepseekSecret);
+        assert.strictEqual(req["auto-cookie"], false);
+        assert.ok(!req.url.includes(deepseekSecret));
+        const bodyObj = JSON.parse(req.body);
+        assert.strictEqual(bodyObj.model, "deepseek-flash");
+        assert.deepStrictEqual(bodyObj.thinking, { type: "disabled" });
+        assert.deepStrictEqual(bodyObj.response_format, { type: "json_object" });
+        assert.strictEqual(bodyObj.max_tokens, 4096);
+        assert.strictEqual(bodyObj.messages[0].role, "system");
+        assert.strictEqual(bodyObj.messages[1].role, "user");
+        assert.ok(bodyObj.messages[1].content.includes("Official providers"));
+        return {
+          status: 200,
+          body: JSON.stringify({ choices: [{ message: { content: '{"t":["官方DeepSeek譯文"]}' } }] }),
+        };
+      },
+    });
+    assert.deepStrictEqual(rDS.requests.map((r) => r.provider), ["deepseek"]);
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(rDS.result.body)).lines[0].words,
+      "Official providers\n官方DeepSeek譯文  〔DeepSeek V4.1 Flash〕",
+    );
+    assert.ok(rDS.logs.some((l) => l.includes("ai=[deepseek:deepseek-flash,grok:grok-4.3,")), rDS.logs.join("\n"));
+    assert.ok(!JSON.stringify(store).includes(deepseekSecret));
+    assert.ok(!JSON.stringify(store).includes(grokSecret));
+    assert.ok(!rDS.logs.join("\n").includes(deepseekSecret));
+    assert.ok(!rDS.logs.join("\n").includes(grokSecret));
+
+    const rDSCached = await runScript({
+      store,
+      body: song,
+      argument: { showModel: "true", deepseekKey: deepseekSecret, grokKey: grokSecret },
+    });
+    assert.strictEqual(rDSCached.requests.length, 0);
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(rDSCached.result.body)).lines[0].words,
+      "Official providers\n官方DeepSeek譯文  〔DeepSeek V4.1 Flash·快取〕",
+    );
+
+    // Grok official uses the Responses API, ignores reasoning items, and sets reasoning.effort=none on grok-4.3.
+    const rGrok = await runScript({
+      store: {},
+      body: song,
+      argument: { showModel: "true", grokKey: grokSecret, vercelKey: "vck_SHOULD_NOT_RUN" },
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "grok");
+        assert.strictEqual(req.url, "https://api.grok.com/v1/responses");
+        assert.strictEqual(req.headers.Authorization, "Bearer " + grokSecret);
+        assert.ok(!req.url.includes(grokSecret));
+        const bodyObj = JSON.parse(req.body);
+        assert.strictEqual(bodyObj.model, "grok-4.3");
+        assert.strictEqual(bodyObj.store, false);
+        assert.strictEqual(bodyObj.max_output_tokens, 4096);
+        assert.deepStrictEqual(bodyObj.reasoning, { effort: "none" });
+        assert.deepStrictEqual(bodyObj.text, {
+          format: {
+            type: "json_schema",
+            name: "lyrics_translation",
+            schema: {
+              type: "object",
+              properties: { t: { type: "array", items: { type: "string" } } },
+              required: ["t"],
+              additionalProperties: false,
+            },
+          },
+        });
+        assert.strictEqual(bodyObj.input[0].role, "system");
+        assert.strictEqual(bodyObj.input[1].role, "user");
+        assert.strictEqual(bodyObj.messages, undefined);
+        return grokResponse('{"t":["Grok官方譯文"]}');
+      },
+    });
+    assert.deepStrictEqual(rGrok.requests.map((r) => r.provider), ["grok"]);
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(rGrok.result.body)).lines[0].words,
+      "Official providers\nGrok官方譯文  〔Grok 4.3〕",
+    );
+    assert.ok(!JSON.stringify(rGrok.store).includes(grokSecret));
+    assert.ok(!rGrok.logs.join("\n").includes(grokSecret));
+
+    // DeepSeek model override is tried first; a per-model 429 falls back to the default deepseek-flash.
+    const triedDS = [];
+    const rDSCustom = await runScript({
+      store: {},
+      body: song,
+      argument: { showModel: "true", deepseekKey: deepseekSecret, deepseekModel: "deepseek-v4-pro" },
+      translateHandler: (req) => {
+        const model = JSON.parse(req.body).model;
+        triedDS.push(model);
+        if (model === "deepseek-v4-pro") {
+          return { status: 429, body: JSON.stringify({ error: { message: "busy" } }) };
+        }
+        assert.strictEqual(model, "deepseek-flash");
+        return {
+          status: 200,
+          body: JSON.stringify({ choices: [{ message: { content: '{"t":["DS備援"]}' } }] }),
+        };
+      },
+    });
+    assert.deepStrictEqual(triedDS, ["deepseek-v4-pro", "deepseek-flash"]);
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(rDSCustom.result.body)).lines[0].words,
+      "Official providers\nDS備援  〔DeepSeek V4.1 Flash〕",
+    );
+
+    // Grok model override: grok-4.7 uses reasoning effort "low"; a 429 falls back to grok-4.3 with "none".
+    const triedGrok = [];
+    const rGrokCustom = await runScript({
+      store: {},
+      body: song,
+      argument: { showModel: "true", grokKey: grokSecret, grokModel: "grok-4.7" },
+      translateHandler: (req) => {
+        const bodyObj = JSON.parse(req.body);
+        triedGrok.push(bodyObj.model);
+        if (bodyObj.model === "grok-4.7") {
+          assert.deepStrictEqual(bodyObj.reasoning, { effort: "low" });
+          return { status: 429, body: JSON.stringify({ error: { message: "busy" } }) };
+        }
+        assert.strictEqual(bodyObj.model, "grok-4.3");
+        assert.deepStrictEqual(bodyObj.reasoning, { effort: "none" });
+        return grokResponse('{"t":["Grok備援"]}');
+      },
+    });
+    assert.deepStrictEqual(triedGrok, ["grok-4.7", "grok-4.3"]);
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(rGrokCustom.result.body)).lines[0].words,
+      "Official providers\nGrok備援  〔Grok 4.3〕",
+    );
+
+    // Non-reasoning Grok models omit the reasoning field altogether.
+    const rGrok420 = await runScript({
+      store: {},
+      body: song,
+      argument: { grokKey: grokSecret, grokModel: "grok-4.20-0309-non-reasoning" },
+      translateHandler: (req) => {
+        const bodyObj = JSON.parse(req.body);
+        assert.strictEqual(bodyObj.model, "grok-4.20-0309-non-reasoning");
+        assert.strictEqual(bodyObj.reasoning, undefined);
+        return grokResponse('{"t":["Grok420"]}');
+      },
+    });
+    assert.deepStrictEqual(rGrok420.requests.map((r) => r.provider), ["grok"]);
+
+    // DeepSeek group-fatal 401 skips both the custom and fallback DeepSeek models and falls through to Grok.
+    const triedGroup = [];
+    const rDSFatal = await runScript({
+      store: {},
+      body: song,
+      argument: {
+        showModel: "true",
+        deepseekKey: deepseekSecret,
+        deepseekModel: "deepseek-v4-pro",
+        grokKey: grokSecret,
+      },
+      translateHandler: (req) => {
+        triedGroup.push(req.provider + ":" + JSON.parse(req.body).model);
+        if (req.provider === "deepseek") {
+          return {
+            status: 401,
+            body: JSON.stringify({ error: { message: "Authentication Fails " + deepseekSecret } }),
+          };
+        }
+        assert.strictEqual(req.provider, "grok");
+        return grokResponse('{"t":["DS失效改Grok"]}');
+      },
+    });
+    assert.deepStrictEqual(triedGroup, ["deepseek:deepseek-v4-pro", "grok:grok-4.3"]);
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(rDSFatal.result.body)).lines[0].words,
+      "Official providers\nDS失效改Grok  〔Grok 4.3〕",
+    );
+    const savedDSFatal = JSON.parse(rDSFatal.store.spotify_lyrics_ai_state_v1);
+    assert.ok(savedDSFatal.cooldowns["deepseek:deepseek-v4-pro"] > Date.now() + 5 * 60 * 1000);
+    assert.ok(savedDSFatal.cooldowns["deepseek:deepseek-flash"] > Date.now() + 5 * 60 * 1000);
+    assert.ok(!rDSFatal.logs.join("\n").includes(deepseekSecret));
+    assert.ok(rDSFatal.logs.join("\n").includes("[redacted]"), rDSFatal.logs.join("\n"));
+
+    // Grok group-fatal 403 cools down the group and falls through to OpenRouter without leaking the key.
+    const rGrokFatal = await runScript({
+      store: {},
+      body: song,
+      argument: { showModel: "true", grokKey: grokSecret, openrouterKey: "sk-or-FB" },
+      translateHandler: (req) => {
+        if (req.provider === "grok") {
+          return {
+            status: 403,
+            body: JSON.stringify({ error: { message: "Access denied for key " + grokSecret } }),
+          };
+        }
+        assert.strictEqual(req.provider, "openrouter");
+        return {
+          status: 200,
+          body: JSON.stringify({ choices: [{ message: { content: '{"t":["Grok失效改OR"]}' } }] }),
+        };
+      },
+    });
+    assert.deepStrictEqual(rGrokFatal.requests.map((r) => r.provider), ["grok", "openrouter"]);
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(rGrokFatal.result.body)).lines[0].words,
+      "Official providers\nGrok失效改OR  〔OpenRouter〕",
+    );
+    assert.ok(!rGrokFatal.logs.join("\n").includes(grokSecret));
+    assert.ok(rGrokFatal.logs.join("\n").includes("[redacted]"), rGrokFatal.logs.join("\n"));
+  });
+
   await test("per-provider toggles disable providers without deleting keys across string, Loon boolean, QuanX prefs, and placeholders", async () => {
     const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "Toggle check")] });
     const allKeysQuery =
@@ -3176,6 +3429,129 @@ async function runTests() {
     assert.deepStrictEqual(rPlaceholderDefault.requests.map((r) => r.provider), ["gemini:gemini-helium"]);
   });
 
+  await test("official DeepSeek and Grok toggles, Loon booleans, QuanX prefs, and placeholders work without deleting keys", async () => {
+    const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "Toggle official")] });
+    const baseQuery =
+      "lang=zh-TW&mode=bilingual&showModel=true&cache=false&deepseekKey=sk-ds-KEEP&grokKey=xai-KEEP&vercelKey=vck_KEEP";
+
+    // Disable DeepSeek only -> Grok official runs before Vercel.
+    const rNoDS = await runScript({
+      store: {},
+      body: song,
+      argument: baseQuery + "&useDeepseek=false",
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "grok");
+        return grokResponse('{"t":["走Grok"]}');
+      },
+    });
+    assert.deepStrictEqual(rNoDS.requests.map((r) => r.provider), ["grok"]);
+
+    // Disable both official providers -> Vercel runs even though both keys are still present.
+    const rNoOfficial = await runScript({
+      store: {},
+      body: song,
+      argument: baseQuery + "&useDeepseek=false&useGrok=false",
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "vercel");
+        return { status: 200, body: JSON.stringify({ choices: [{ message: { content: '{"t":["走Vercel"]}' } }] }) };
+      },
+    });
+    assert.deepStrictEqual(rNoOfficial.requests.map((r) => r.provider), ["vercel"]);
+
+    // Loon native boolean switches: DeepSeek on, Grok off -> DeepSeek official is used.
+    const rLoon = await runScript({
+      loon: true,
+      store: {},
+      body: song,
+      argument: {
+        showModel: true,
+        cache: false,
+        useDeepseek: true,
+        deepseekKey: "sk-ds-KEEP",
+        useGrok: false,
+        grokKey: "xai-BAD KEY",
+        useVercel: true,
+        vercelKey: "vck_KEEP",
+      },
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "deepseek");
+        return { status: 200, body: JSON.stringify({ choices: [{ message: { content: '{"t":["Loon走DS"]}' } }] }) };
+      },
+    });
+    assert.deepStrictEqual(rLoon.requests.map((r) => r.provider), ["deepseek"]);
+    assert.ok(!rLoon.logs.some((l) => l.includes("config warning:")), rLoon.logs.join("\n"));
+
+    // Quantumult X $prefs keys: DeepSeek first, then disable it to fall through to Grok.
+    const qxStore = {
+      spotify_lyrics_cache: "false",
+      spotify_lyrics_gemini_key: "AIzaKEEP",
+      spotify_lyrics_use_gemini: "false",
+      spotify_lyrics_deepseek_key: "sk-ds-KEEP",
+      spotify_lyrics_use_deepseek: "true",
+      spotify_lyrics_grok_key: "xai-KEEP",
+      spotify_lyrics_use_grok: "true",
+      spotify_lyrics_vercel_key: "vck_KEEP",
+      spotify_lyrics_use_vercel: "true",
+    };
+    const qxDS = await runScript({
+      quanX: true,
+      store: qxStore,
+      body: song,
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "deepseek");
+        return { status: 200, body: JSON.stringify({ choices: [{ message: { content: '{"t":["QX走DS"]}' } }] }) };
+      },
+    });
+    assert.deepStrictEqual(qxDS.requests.map((r) => r.provider), ["deepseek"]);
+    qxStore.spotify_lyrics_use_deepseek = "false";
+    const qxGrok = await runScript({
+      quanX: true,
+      store: qxStore,
+      body: song,
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "grok");
+        return grokResponse('{"t":["QX走Grok"]}');
+      },
+    });
+    assert.deepStrictEqual(qxGrok.requests.map((r) => r.provider), ["grok"]);
+
+    // Unsubstituted placeholder falls back to the saved store switch (false) and skips DeepSeek.
+    const rPlaceholder = await runScript({
+      store: { spotify_lyrics_use_deepseek: "false" },
+      body: song,
+      argument:
+        "lang=zh-TW&mode=bilingual&cache=false&deepseekKey=sk-ds-KEEP&grokKey=xai-KEEP&useDeepseek={{{useDeepseek}}}&useGrok=true",
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "grok");
+        return grokResponse('{"t":["佔位符走Grok"]}');
+      },
+    });
+    assert.deepStrictEqual(rPlaceholder.requests.map((r) => r.provider), ["grok"]);
+  });
+
+  await test("emits safe config warnings for wrapped/whitespace official DeepSeek and Grok keys without leaking secrets", async () => {
+    const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "Warn official")] });
+    const dsSecret = "sk-ds-WRAPPED_SECRET";
+    const grokSecret = "xai-BAD_SECRET";
+    const res = await runScript({
+      body: song,
+      argument:
+        '"lang=zh-TW&mode=bilingual&deepseekKey={{{' +
+        dsSecret +
+        "}}}&grokKey=xai BAD " +
+        grokSecret +
+        "&useVercel=false&useOpenrouter=false&useCloudflare=false\"",
+      translateHandler: (req, q) => ({ status: 200, body: defaultGoogleBody(req.provider, q, () => "僅Google") }),
+    });
+    const warnLog = res.logs.find((l) => l.includes("config warning:")) || "";
+    assert.ok(warnLog.includes("deepseekKey wrapped in {{{...}}}"), warnLog);
+    assert.ok(warnLog.includes("grokKey contains whitespace"), warnLog);
+    const allLogs = res.logs.join("\n");
+    assert.ok(!allLogs.includes(dsSecret), allLogs);
+    assert.ok(!allLogs.includes(grokSecret), allLogs);
+    assert.ok(res.logs.some((l) => l.includes("ai=none")), res.logs.join("\n"));
+  });
+
   await test("4-tier AI cascading reserves 2000ms per downstream tier within 14.5s and fast-fails cleanly", async () => {
     const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "Four tier cascade")] });
     const fourTierArg = {
@@ -3271,6 +3647,128 @@ async function runTests() {
       decodeColorLyrics(Buffer.from(resB.result.body)).lines[0].words,
       "Four tier cascade\n快速串聯CF  〔Cloudflare Llama 3.3〕",
     );
+  });
+
+  await test("6-tier AI cascading (with official DeepSeek and Grok) reserves 1600ms per downstream tier within 14.5s and fast-fails cleanly", async () => {
+    const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "Six tier cascade")] });
+    const sixTierArg = {
+      showModel: "true",
+      geminiKey: "AIzaSIX",
+      deepseekKey: "sk-ds-SIX",
+      grokKey: "xai-SIX",
+      vercelKey: "vck_SIX",
+      openrouterKey: "sk-or-SIX",
+      cfAccountId: "0123456789abcdef0123456789abcdef",
+      cfToken: "cf_SIX",
+    };
+
+    // Case A: helium times out after 4s; the remaining five tiers each get 1.6s within the 12.5s AI budget.
+    const startA = 1_700_000_000_000;
+    let nowA = startA;
+    const resA = await runScript({
+      loon: true,
+      store: {},
+      body: song,
+      nowFn: () => nowA,
+      argument: sixTierArg,
+      translateHandler: (req) => {
+        if (req.provider === "gemini:gemini-helium") {
+          assert.strictEqual(req.timeout, 4000);
+          nowA += 4000;
+          return new Error("request timeout");
+        }
+        if (req.provider === "deepseek") {
+          assert.strictEqual(JSON.parse(req.body).model, "deepseek-flash");
+          assert.strictEqual(req.timeout, 2100);
+          nowA += 2100;
+          return new Error("request timeout");
+        }
+        if (req.provider === "grok") {
+          assert.strictEqual(JSON.parse(req.body).model, "grok-4.3");
+          assert.strictEqual(req.timeout, 1600);
+          nowA += 1600;
+          return new Error("request timeout");
+        }
+        if (req.provider === "vercel") {
+          assert.strictEqual(req.timeout, 1600);
+          nowA += 1600;
+          return new Error("request timeout");
+        }
+        if (req.provider === "openrouter") {
+          assert.strictEqual(req.timeout, 1600);
+          nowA += 1600;
+          return new Error("request timeout");
+        }
+        assert.strictEqual(req.provider, "cloudflare");
+        assert.strictEqual(req.timeout, 1600);
+        nowA += 1600;
+        return {
+          status: 200,
+          body: JSON.stringify({ choices: [{ message: { content: '{"t":["六層保底成功"]}' } }] }),
+        };
+      },
+    });
+    assert.strictEqual(nowA - startA, 12500);
+    assert.deepStrictEqual(
+      resA.requests.map((r) => r.provider),
+      ["gemini:gemini-helium", "deepseek", "grok", "vercel", "openrouter", "cloudflare"],
+    );
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(resA.result.body)).lines[0].words,
+      "Six tier cascade\n六層保底成功  〔Cloudflare Llama 3.3〕",
+    );
+
+    // Case B: fast group-fatal failures skip Gemini/DeepSeek/Grok/Vercel, then OpenRouter 429 -> Cloudflare.
+    const startB = 1_700_000_000_000;
+    const storeB = {};
+    const resB = await runScript({
+      loon: true,
+      store: storeB,
+      body: song,
+      nowFn: () => startB,
+      argument: sixTierArg,
+      translateHandler: (req) => {
+        if (req.provider === "gemini:gemini-helium") {
+          return { status: 403, body: JSON.stringify({ error: { message: "API key invalid" } }) };
+        }
+        if (req.provider === "deepseek") {
+          assert.strictEqual(req.timeout, 6100);
+          assert.strictEqual(JSON.parse(req.body).model, "deepseek-flash");
+          return { status: 401, body: JSON.stringify({ error: { message: "Authentication Fails" } }) };
+        }
+        if (req.provider === "grok") {
+          assert.strictEqual(req.timeout, 7000);
+          assert.strictEqual(JSON.parse(req.body).model, "grok-4.3");
+          return { status: 403, body: JSON.stringify({ error: { message: "Access denied" } }) };
+        }
+        if (req.provider === "vercel") {
+          assert.strictEqual(req.timeout, 7000);
+          assert.strictEqual(JSON.parse(req.body).model, "deepseek/deepseek-v4.1-flash-1214");
+          return { status: 402, body: JSON.stringify({ error: { message: "credits exhausted" } }) };
+        }
+        if (req.provider === "openrouter") {
+          return { status: 429, body: JSON.stringify({ error: { message: "rate limited" } }) };
+        }
+        assert.strictEqual(req.provider, "cloudflare");
+        return {
+          status: 200,
+          body: JSON.stringify({ choices: [{ message: { content: '{"t":["六層快速串聯CF"]}' } }] }),
+        };
+      },
+    });
+    assert.deepStrictEqual(
+      resB.requests.map((r) => r.provider),
+      ["gemini:gemini-helium", "deepseek", "grok", "vercel", "openrouter", "cloudflare"],
+    );
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(resB.result.body)).lines[0].words,
+      "Six tier cascade\n六層快速串聯CF  〔Cloudflare Llama 3.3〕",
+    );
+    const savedB = JSON.parse(storeB.spotify_lyrics_ai_state_v1).cooldowns;
+    assert.ok(savedB["gemini:gemini-helium"] > startB + 5 * 60 * 1000);
+    assert.ok(savedB["deepseek:deepseek-flash"] > startB + 5 * 60 * 1000);
+    assert.ok(savedB["grok:grok-4.3"] > startB + 5 * 60 * 1000);
+    assert.ok(savedB["vercel:deepseek/deepseek-v4.1-flash-1214"] > startB + 5 * 60 * 1000);
   });
 
   await test("skips redundant persistentStore writes on unchanged state and retains 20 songs under 48-entry / 7-day cache", async () => {
