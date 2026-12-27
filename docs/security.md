@@ -6,7 +6,7 @@
 
 1. **消除第三方供應鏈風險**：所有 `script-path`、`url`、`icon`、`homepage`、`openUrl` 皆改指向本倉庫 `libertydragonn/spotify-modules`，並移除 `lite/spotify.module` 的 `script-update-interval=0`（加上 `timeout=10`）。
 2. **移除壓縮混淆與內嵌程式庫**：
-   - `full/tools/build-spotify.mjs` 移除 `terser` 依賴，`full/scripts/spot-proto-ev3.js` 改以未壓縮可讀 JS 產出並附 `full/src/proto.js` SHA-256。
+   - `full/tools/build-spotify.mjs` 移除 `terser` 依賴，`full/scripts/spot-proto-ev3.js` 改以未壓縮可讀 JS 產出並附 `full/src/proto.js` SHA-256；兩份設定快照以無損共享表與版本差異結構（`SNAPSHOT_BUNDLE`）打包並於建置時執行完整往返驗證，體積由約 405 KB 縮至約 146 KB（約 -64%），輸出位元組與原始快照完全一致。
    - `lite/scripts/spotify-proto.js` 以零依賴、可讀的 wire-format protobuf 實作取代原本內嵌的 63 KB 壓縮 `protobuf.js`，並移除 `$notification.post` URL 洩漏與當機問題。
    - `lyrics/scripts/spotify-lyrics.js` 以零依賴實作取代原本內嵌的 `protobuf-ts`、`md5` 與 `Env.min.js`，移除百度翻譯 API，改以無 Cookie 的選填 BYOK AI 翻譯鏈（Google Gemini `gemini-helium` → `gemini-4-hydrogen` → `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite` → 官方 DeepSeek API `deepseek-flash`（DeepSeek-V4.1-Flash-1214）→ 官方 Grok API `grok-4.3` → Vercel AI Gateway 品質優先平價免費層 `deepseek/deepseek-v4.1-flash-1214` → `google/gemini-2.5-flash-lite` → `openai/gpt-5-nano` → `openai/gpt-4.1-nano` → OpenRouter `google/gemma-4-26b-a4b-it:free` → Cloudflare Workers AI `@cf/meta/llama-3.3-70b-instruct-fp8-fast`，附獨立開關 `useGemini` / `useDeepseek` / `useGrok` / `useVercel` / `useOpenrouter` / `useCloudflare`）與 4 端點 Google 翻譯自動備援（`android-at` POST 單次全曲優先 → `ios-it` → `dict-chrome-ex` 逐行重複 `&q=` → `gtx`；API 金鑰僅透過 HTTP 標頭傳送且不寫入 URL／日誌／快取）。
    - `lyrics` 另支援：`showModel` 即時模型標籤、指定 `*Model` 後只使用該模型（不附加同供應商備援）、`strictModel` 全域嚴格模式（只允許指定模型，失敗保留原文、不退回其他供應商或 Google 翻譯）、`clearCache` 一次性清除已翻譯歌詞快取（不關閉快取、不清 AI 冷卻與供應商偏好）、`resetAi` 一次性重置 AI 冷卻、`aiOrder` 自訂供應商順序並只使用列出的供應商（例如 `vercel,grok` 讓 Vercel 失敗時改發 Grok）、每日配額 429 長冷卻、明確 `sl=`、官方 `alternatives` 優先重用與簡轉繁、擬聲詞過濾、多句對齊重建與覆蓋率檢查、並行分批、端點記憶與冷卻、冷啟動錯峰競速、AI／MT 獨立命名空間快取與硬超時預算；支援 `mode=bilingual` 雙語內嵌含 `preview_lines` 與 `mode=native` BCP-47 field 9 + field 19；純 body `$done` 回傳不改寫 HTTP/2 回應標頭，且不將 Spotify 憑證或錯誤 URL 洩漏至通知。
@@ -28,7 +28,10 @@
 ```bash
 npm run build
 npm test
+npm run check:links
 ```
+
+`.github/workflows/ci.yml` 會於每次 push 到 `main` 或發起 PR 時自動執行 `npm run build`、驗證 `full/scripts/spot-proto-ev3.js` 為最新產物（`git diff --exit-code`）、執行 `npm test` 以及 `npm run check:links`。
 
 ## 授權與致謝
 

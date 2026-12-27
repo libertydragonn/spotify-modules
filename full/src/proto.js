@@ -24,8 +24,7 @@
  * older than 9.1.76, one for 9.1.76 and newer), the live messaging assignments of the account are kept,
  * then the ad, upsell and capping rules are applied and the account attributes are set to Premium.
  */
-var SNAPSHOT_LEGACY = /*@SNAPSHOT_LEGACY@*/ null;
-var SNAPSHOT_9_1_76 = /*@SNAPSHOT_9_1_76@*/ null;
+var SNAPSHOT_BUNDLE = /*@SNAPSHOT_BUNDLE@*/ null;
 var SNAPSHOT_SWITCH_VERSION = [9, 1, 76];
 
 // Assignments taken from the server instead of the snapshot.
@@ -367,23 +366,32 @@ function encodeAssignedValue(v) {
   else if (v.kind === "enum") parts.push(encodeLengthDelimited(5, encodeLengthDelimited(1, utf8Encode(v.value))));
   return concat(parts);
 }
-function encodeMetadata(m) {
-  if (!m) return null;
+function encodePackedMetadata(policyId, realmIdx, externalRealmId, realms) {
   var parts = [];
-  if (m.policyId) parts.push(encodeVarintField(1, Number(m.policyId)));
-  if (m.externalRealm) parts.push(encodeLengthDelimited(2, utf8Encode(m.externalRealm)));
-  if (m.externalRealmId) parts.push(encodeVarintField(3, Number(m.externalRealmId)));
+  if (policyId) parts.push(encodeVarintField(1, Number(policyId)));
+  if (realmIdx >= 0 && realms[realmIdx]) parts.push(encodeLengthDelimited(2, utf8Encode(realms[realmIdx])));
+  if (externalRealmId) parts.push(encodeVarintField(3, Number(externalRealmId)));
   return encodeLengthDelimited(2, concat(parts));
 }
 function snapshotValues(snapshot) {
+  var scopes = SNAPSHOT_BUNDLE.scopes;
+  var realms = SNAPSHOT_BUNDLE.realms;
+  var groups = [SNAPSHOT_BUNDLE.shared, snapshot.values];
   var out = [];
-  for (var i = 0; i < snapshot.assignedValues.length; i++) {
-    var s = snapshot.assignedValues[i];
-    var v = { scope: s.scope, name: s.name, metadata: encodeMetadata(s.metadata), kind: null, value: null };
-    if (typeof s.boolValue === "boolean") { v.kind = "bool"; v.value = s.boolValue; }
-    else if (typeof s.intValue === "number") { v.kind = "int"; v.value = s.intValue; }
-    else if (typeof s.enumValue === "string") { v.kind = "enum"; v.value = s.enumValue; }
-    out.push(v);
+  for (var g = 0; g < groups.length; g++) {
+    var rows = groups[g];
+    for (var i = 0; i < rows.length; i++) {
+      var row = rows[i];
+      var rawVal = row[2];
+      var kind = typeof rawVal === "boolean" ? "bool" : typeof rawVal === "number" ? "int" : "enum";
+      out.push({
+        scope: scopes[row[0]],
+        name: row[1],
+        metadata: row.length > 3 ? encodePackedMetadata(row[3], row[4], row[5], realms) : null,
+        kind: kind,
+        value: rawVal,
+      });
+    }
   }
   return out;
 }
@@ -676,8 +684,8 @@ function versionAtLeast(v, min) {
   return true;
 }
 function pickSnapshot(version) {
-  if (version && !versionAtLeast(version, SNAPSHOT_SWITCH_VERSION)) return { name: "legacy", data: SNAPSHOT_LEGACY };
-  return { name: "9.1.76", data: SNAPSHOT_9_1_76 };
+  if (version && !versionAtLeast(version, SNAPSHOT_SWITCH_VERSION)) return { name: "legacy", data: SNAPSHOT_BUNDLE.legacy };
+  return { name: "9.1.76", data: SNAPSHOT_BUNDLE.v9_1_76 };
 }
 function toBytes(body) {
   if (body instanceof Uint8Array) return body;

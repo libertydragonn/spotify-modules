@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build generated scripts
+        run: npm run build
+
+      - name: Verify generated spot-proto-ev3.js is up to date
+        run: git diff --exit-code full/scripts/spot-proto-ev3.js
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Validate markdown links and anchors
+        run: npm run check:links

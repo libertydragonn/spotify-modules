@@ -10,6 +10,8 @@ Self-hosted, hardened Spotify proxy modules: `full` (ad removal), `lite` (lightw
 > [!IMPORTANT]
 > **Requirements — platform limits:** **iOS / iPadOS only**. On macOS, only Quantumult X and Shadowrocket are supported. **Android, Windows, and Spotify Web are not supported.** You must enable **MITM HTTPS decryption** with a trusted CA certificate and route traffic through a **proxy node**. Enable only one of `full` or `lite`. See [Requirements & platform support (Traditional Chinese)](docs/install.md).
 
+**Power & performance tip:** Genuine Premium accounts should disable `full` / `lite` (keep only `lyrics`). If you notice heat or battery drain, keep `cache=true`, turn off proxy debug logging and Mux, and see [Power & performance (Traditional Chinese)](docs/performance.md).
+
 ## Quick subscription
 
 ### `full` — ad removal (complete)
@@ -67,6 +69,7 @@ Zero dependencies; no `npm install` required:
 ```bash
 npm run build
 npm test
+npm run check:links
 ```
 
 ## License & credits

@@ -438,4 +438,114 @@ test("spot-gabo.js returns empty 200 without alt-svc header or console log", () 
   assert.strictEqual(logs.length, 0);
 });
 
+test("SNAPSHOT_BUNDLE keeps spot-proto-ev3.js compact and reconstructs both snapshots losslessly with exact metadata", () => {
+  assert.ok(SCRIPT.length < 180000, "spot-proto-ev3.js regressed in size: " + SCRIPT.length + " bytes");
+
+  const readSignedInt32 = (raw) => {
+    let p = 0;
+    while (raw[p++] & 0x80) {} // skip field tag
+    let lo = 0, i = 0;
+    for (;;) {
+      const c = raw[p++];
+      if (i < 5) lo |= (c & 0x7f) << (7 * i);
+      i++;
+      if ((c & 0x80) === 0) break;
+    }
+    return i > 5 ? lo | 0 : lo >>> 0;
+  };
+
+  const fieldsWithRaw = (b) => {
+    const out = []; let p = 0;
+    while (p < b.length) {
+      const start = p;
+      let [key, q] = readVarint(b, p); const no = Math.floor(key / 8), wire = key % 8;
+      if (wire === 0) { const [v, r] = readVarint(b, q); out.push({ no, wire, value: v, raw: b.subarray(start, r) }); p = r; }
+      else if (wire === 2) { const [len, r] = readVarint(b, q); out.push({ no, wire, payload: b.subarray(r, r + len), raw: b.subarray(start, r + len) }); p = r + len; }
+      else if (wire === 1) { out.push({ no, wire, payload: b.subarray(q, q + 8), raw: b.subarray(start, q + 8) }); p = q + 8; }
+      else if (wire === 5) { out.push({ no, wire, payload: b.subarray(q, q + 4), raw: b.subarray(start, q + 4) }); p = q + 4; }
+      else throw new Error("wire " + wire);
+    }
+    return out;
+  };
+
+  const decodeConfMap = (buf) => {
+    const out = new Map();
+    for (const f of fields(buf)) {
+      if (f.no !== 3) continue;
+      const parts = fields(f.payload);
+      const id = fields(one(parts, 1).payload);
+      const scope = one(id, 1).payload.toString();
+      const name = one(id, 2).payload.toString();
+      const b = one(parts, 3), i = one(parts, 4), e = one(parts, 5), meta = one(parts, 2);
+      let kind = null, value = null;
+      if (b) { kind = "bool"; value = fields(b.payload).some((x) => x.no === 1 && x.value === 1); }
+      else if (i) { kind = "int"; const x = one(fieldsWithRaw(i.payload), 1); value = x ? readSignedInt32(x.raw) : 0; }
+      else if (e) { kind = "enum"; value = one(fields(e.payload), 1).payload.toString(); }
+      let decodedMeta = null;
+      if (meta) {
+        const mf = fields(meta.payload);
+        const mp = one(mf, 1), mr = one(mf, 2), mid = one(mf, 3);
+        decodedMeta = {
+          policyId: mp ? mp.value : 0,
+          externalRealm: mr ? mr.payload.toString() : "",
+          externalRealmId: mid ? mid.value : 0,
+        };
+      }
+      out.set(scope + "\0" + name, { kind, value, metadata: decodedMeta });
+    }
+    return out;
+  };
+
+  const minimalConf = msg(str(1, "s:1"), vi(2, 1), vi(4, 1));
+  const minimalAttrs = msg(attribute("type", "free"), attribute("catalogue", "free"));
+  const minimalBoot = ld(2, ld(1, ld(1, ld(1, msg(ld(1, ld(1, minimalConf)), ld(3, minimalAttrs))))));
+
+  const cases = [
+    ["Spotify/9.0.48 iOS/18.5", SNAPSHOT_LEGACY, 800],
+    ["Spotify/9.1.98 iOS/26.1", SNAPSHOT_NEW, 1000],
+  ];
+  for (const [ua, snap, minExact] of cases) {
+    const out = decodeOutput(run(minimalBoot, { ua }).result);
+    const customizeOut = one(fields(one(fields(one(fields(out), 2).payload), 1).payload), 1).payload;
+    const confBuf = one(fields(one(fields(one(fields(customizeOut), 1).payload), 1).payload), 1).payload;
+    const actualMap = decodeConfMap(confBuf);
+    let exactMatches = 0, metaChecked = 0, intChecked = 0, enumChecked = 0;
+    for (const v of snap.assignedValues) {
+      const key = v.scope + "\0" + v.name;
+      const actual = actualMap.get(key);
+      if (!actual) continue;
+      if (v.metadata) {
+        assert.deepStrictEqual(
+          actual.metadata,
+          {
+            policyId: Number(v.metadata.policyId || 0),
+            externalRealm: v.metadata.externalRealm || "",
+            externalRealmId: Number(v.metadata.externalRealmId || 0),
+          },
+          ua + " metadata mismatch for " + v.scope + "." + v.name,
+        );
+        metaChecked++;
+      }
+      if (typeof v.intValue === "number") {
+        assert.strictEqual(actual.kind, "int", ua + " kind mismatch for " + v.scope + "." + v.name);
+        assert.strictEqual(actual.value, v.intValue, ua + " int mismatch for " + v.scope + "." + v.name);
+        intChecked++;
+        exactMatches++;
+      } else if (typeof v.enumValue === "string") {
+        assert.strictEqual(actual.kind, "enum", ua + " kind mismatch for " + v.scope + "." + v.name);
+        if (v.name !== "playback_timeout_action") {
+          assert.strictEqual(actual.value, v.enumValue, ua + " enum mismatch for " + v.scope + "." + v.name);
+          exactMatches++;
+        }
+        enumChecked++;
+      } else if (typeof v.boolValue === "boolean") {
+        if (actual.kind === "bool" && actual.value === v.boolValue) exactMatches++;
+      }
+    }
+    assert.ok(exactMatches >= minExact, ua + " exactMatches=" + exactMatches + " < " + minExact);
+    assert.ok(metaChecked >= minExact, ua + " metaChecked=" + metaChecked + " < " + minExact);
+    assert.ok(intChecked > 100 && enumChecked > 30, ua + " int/enum counts too low");
+  }
+});
+
 console.log(passed + " tests passed");

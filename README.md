@@ -10,6 +10,8 @@
 > [!IMPORTANT]
 > **使用門檻（平台限制）**：僅支援 **iOS / iPadOS**（macOS 僅 Quantumult X 與 Shadowrocket 支援；**不支援 Android、Windows 或網頁版 Spotify**）。必須開啟 **MITM HTTPS 解密**（安裝並信任 CA 憑證）並連接**代理節點**才能使用。`full` 與 `lite` 請**擇一啟用**；正版 Premium 帳號通常不需啟用去廣告模組。詳見 **[使用前提與平台支援](docs/install.md)**。
 
+**省電與效能提醒**：正版 Premium 帳號請停用 `full`／`lite`（僅開 `lyrics`）；若遇發熱或耗電，請保持 `cache=true`、關閉代理 App 除錯日誌與 Mux，並依 [省電與效能](docs/performance.md) 逐項排查。
+
 ## 快速訂閱
 
 ### `full` — 完整去廣告版
@@ -65,6 +67,7 @@
 ```bash
 npm run build
 npm test
+npm run check:links
 ```
 
 詳細說明見 [安全性強化與建置](docs/security.md#建置與測試)。
