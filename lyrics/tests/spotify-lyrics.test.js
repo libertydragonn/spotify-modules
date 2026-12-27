@@ -3993,10 +3993,8 @@ async function runTests() {
     const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "Fallback please")] });
     const expectedChain = [
       "google/gemma-4-26b-a4b-it:free",
-      "nvidia/nemotron-3.5-super-vl:free",
-      "google/gemma-4-31b-it:free",
       "nvidia/nemotron-3.5-lightning:free",
-      "particle-ai/particle-1:free",
+      "google/gemma-4-31b-it:free",
     ];
     const baseArg = {
       showModel: "true",
@@ -4020,13 +4018,15 @@ async function runTests() {
         const bodyObj = JSON.parse(req.body);
         assert.strictEqual(bodyObj.model, expectedChain[0]);
         assert.deepStrictEqual(bodyObj.models, expectedChain);
+        // OpenRouter rejects a "models" array longer than 3 items with HTTP 400.
+        assert.ok(bodyObj.models.length <= 3);
         assert.ok(bodyObj.models.every((m) => m.endsWith(":free")));
         assert.deepStrictEqual(bodyObj.reasoning, { enabled: false });
         // OpenRouter reports the model that actually answered after its own fallback.
         return {
           status: 200,
           body: JSON.stringify({
-            model: "nvidia/nemotron-3.5-super-vl:free",
+            model: "nvidia/nemotron-3.5-lightning:free",
             choices: [{ message: { content: '{"t":["免費接替成功"]}' } }],
           }),
         };
@@ -4034,16 +4034,16 @@ async function runTests() {
     });
     assert.deepStrictEqual(r.requests.map((x) => x.provider), ["openrouter"]);
     assert.ok(
-      r.logs.some((l) => l.includes("OpenRouter free fallback served by nvidia/nemotron-3.5-super-vl:free")),
+      r.logs.some((l) => l.includes("OpenRouter free fallback served by nvidia/nemotron-3.5-lightning:free")),
       r.logs.join("\n"),
     );
     assert.ok(
-      r.logs.some((l) => l.includes("via openrouter:nvidia/nemotron-3.5-super-vl:free")),
+      r.logs.some((l) => l.includes("via openrouter:nvidia/nemotron-3.5-lightning:free")),
       r.logs.join("\n"),
     );
     assert.strictEqual(
       decodeColorLyrics(Buffer.from(r.result.body)).lines[0].words,
-      "Fallback please\n免費接替成功  〔OpenRouter Nemotron Super VL〕",
+      "Fallback please\n免費接替成功  〔OpenRouter Nemotron Lightning〕",
     );
 
     // The cache entry is stored under the model that actually answered and is accepted for the free chain.
@@ -4051,7 +4051,7 @@ async function runTests() {
     assert.strictEqual(rCached.requests.length, 0);
     assert.strictEqual(
       decodeColorLyrics(Buffer.from(rCached.result.body)).lines[0].words,
-      "Fallback please\n免費接替成功  〔OpenRouter Nemotron Super VL·快取〕",
+      "Fallback please\n免費接替成功  〔OpenRouter Nemotron Lightning·快取〕",
     );
 
     // Explicitly pinning the default primary keeps the free failover chain (so upgrading users are not stuck on 429).
@@ -4089,7 +4089,7 @@ async function runTests() {
     });
     assert.strictEqual(rExplicit.requests.length, 1);
     assert.ok(
-      rExplicit.logs.some((l) => l.includes("ignoring cached AI translation by openrouter:nvidia/nemotron-3.5-super-vl:free")),
+      rExplicit.logs.some((l) => l.includes("ignoring cached AI translation by openrouter:nvidia/nemotron-3.5-lightning:free")),
       rExplicit.logs.join("\n"),
     );
     assert.strictEqual(

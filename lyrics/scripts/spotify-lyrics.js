@@ -16,7 +16,7 @@
  *     2. Official DeepSeek (useDeepseek + deepseekKey, optional deepseekModel): optional custom model -> deepseek-flash (non-thinking JSON mode) via https://api.deepseek.com/chat/completions
  *     3. Official Grok (useGrok + grokKey, optional grokModel): grok-4.3 (Grok Responses API; reasoning none on 4.3, low on 4.5-4.7; JSON output; store false) via https://api.grok.com/v1/responses
  *     4. Vercel AI Gateway (useVercel + vercelKey, optional vercelModel): quality-first affordable Free-Tier priority deepseek/deepseek-v4.1-flash-1214 -> google/gemini-2.5-flash-lite -> openai/gpt-5-nano -> openai/gpt-4.1-nano via https://ai-gateway.vercel.sh/v1/chat/completions
- *     5. OpenRouter free (useOpenrouter + openrouterKey): google/gemma-4-26b-a4b-it:free -> nvidia/nemotron-3.5-super-vl:free -> google/gemma-4-31b-it:free -> nvidia/nemotron-3.5-lightning:free -> particle-ai/particle-1:free (OpenRouter-side fallback via models[]; override with openrouterModel; openrouter/free router also works)
+ *     5. OpenRouter free (useOpenrouter + openrouterKey): google/gemma-4-26b-a4b-it:free -> nvidia/nemotron-3.5-lightning:free -> google/gemma-4-31b-it:free (OpenRouter-side fallback via models[], capped at OpenRouter's 3-item limit; override with openrouterModel; openrouter/free router also works)
  *     6. Cloudflare Workers AI free (useCloudflare + cfAccountId + cfToken): @cf/meta/llama-3.3-70b-instruct-fp8-fast
  *     7. Free Google Translate fallback: android-at POST -> ios-it -> dict-chrome-ex -> gtx
  * - Model selection is strict per provider: setting geminiModel/deepseekModel/grokModel/vercelModel/
@@ -109,7 +109,7 @@ const AI_STATE_STORE_KEY = "spotify_lyrics_ai_state_v1";
 // Bump SCRIPT_VERSION on every behavior change: stored AI cooldowns from an older script (or from a
 // different provider/model configuration) are ignored automatically, so updating the module never
 // leaves the user stuck on a stale cooldown unless they explicitly want to keep it.
-const SCRIPT_VERSION = "2026-12-27.5";
+const SCRIPT_VERSION = "2026-12-27.6";
 const AI_STATE_SCHEMA = 2;
 const AI_COOLDOWN_MS = 5 * 60 * 1000;
 const AI_OPENROUTER_429_COOLDOWN_MS = 60 * 1000;
@@ -128,15 +128,16 @@ const DEFAULT_VERCEL_MODELS = [
   "openai/gpt-4.1-nano",
 ];
 const DEFAULT_OPENROUTER_MODEL = "google/gemma-4-26b-a4b-it:free";
-// Free OpenRouter fallbacks (all :free, so no paid model can ever be billed). OpenRouter tries the
-// primary model first and then these in order on upstream 429/5xx/refusal. Every entry has reasoning
-// disabled in the request below; the reasoning-mandatory free models (glm-5.3, intellect-4, flint,
-// lfm-3) are intentionally excluded because they spend the 15s budget thinking before translating.
+// Free OpenRouter chain (all :free, so no paid model can ever be billed). OpenRouter tries the primary
+// model first and then these in order on upstream 429/5xx/refusal. Its "models" array accepts at most
+// 3 items (a longer list is rejected with HTTP 400 "'models' array must have 3 items or fewer."), so
+// the chain is capped at 3 including the primary. Every entry has reasoning disabled in the request
+// below; the reasoning-mandatory free models (glm-5.3, intellect-4, flint, lfm-3) are intentionally
+// excluded because they spend the 15s budget thinking before translating.
+const OPENROUTER_MAX_MODELS = 3;
 const DEFAULT_OPENROUTER_FALLBACK_MODELS = [
-  "nvidia/nemotron-3.5-super-vl:free",
-  "google/gemma-4-31b-it:free",
   "nvidia/nemotron-3.5-lightning:free",
-  "particle-ai/particle-1:free",
+  "google/gemma-4-31b-it:free",
 ];
 const DEFAULT_CF_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const GEMINI_MODEL_RE = /^[A-Za-z0-9._-]+$/;
@@ -2277,8 +2278,9 @@ async function runAiChunk(provider, chunk, sourceLang, targetLang, aiConfig, aiD
     };
     if (provider.fallbackModels && provider.fallbackModels.length > 1) {
       // OpenRouter tries the primary model and then these in order when the upstream provider
-      // rate-limits (HTTP 429), is overloaded, or refuses. Only :free models are listed.
-      payload.models = provider.fallbackModels.slice();
+      // rate-limits (HTTP 429), is overloaded, or refuses. Only :free models are listed, and the
+      // array is capped at OpenRouter's hard limit of 3 items (primary included).
+      payload.models = provider.fallbackModels.slice(0, OPENROUTER_MAX_MODELS);
     }
     if (provider.disableReasoning) {
       // Keep hybrid free models from spending the 15s budget on hidden reasoning tokens.
@@ -2893,9 +2895,7 @@ function formatModelBadge(providerName, cachedBy, sourceNote) {
   else if (eff === "openrouter:openrouter/free") label = "OpenRouter";
   else if (eff === "openrouter:google/gemma-4-26b-a4b-it:free") label = "OpenRouter Gemma 4 26B";
   else if (eff === "openrouter:google/gemma-4-31b-it:free") label = "OpenRouter Gemma 4 31B";
-  else if (eff === "openrouter:nvidia/nemotron-3.5-super-vl:free") label = "OpenRouter Nemotron Super VL";
   else if (eff === "openrouter:nvidia/nemotron-3.5-lightning:free") label = "OpenRouter Nemotron Lightning";
-  else if (eff === "openrouter:particle-ai/particle-1:free") label = "OpenRouter Particle-1";
   else if (eff.indexOf("openrouter:") === 0) label = "OpenRouter " + eff.slice(11);
   else if (eff === "cloudflare:@cf/meta/llama-3.3-70b-instruct-fp8-fast") label = "Cloudflare Llama 3.3";
   else if (eff.indexOf("cloudflare:") === 0) label = "Cloudflare " + eff.slice(11);
