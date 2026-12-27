@@ -13,7 +13,7 @@
  *   its saved key; falls back seamlessly to free Google Translate whenever unconfigured, disabled,
  *   rate-limited, blocked, invalid, or timed out):
  *     1. Google Gemini (useGemini + geminiKey): gemini-helium -> gemini-4-hydrogen -> gemini-3.5-flash-lite -> gemini-3.1-flash-lite (LOW thinking on gemini-4-*, MINIMAL on helium/3.*)
- *     2. Vercel AI Gateway (useVercel + vercelKey, optional vercelModel): default google/gemini-3.5-flash-lite via https://ai-gateway.vercel.sh/v1/chat/completions
+ *     2. Vercel AI Gateway (useVercel + vercelKey, optional vercelModel): cheap Free-Tier priority google/gemini-2.5-flash-lite -> openai/gpt-5-nano -> openai/gpt-4.1-nano via https://ai-gateway.vercel.sh/v1/chat/completions
  *     3. OpenRouter free (useOpenrouter + openrouterKey): openrouter/free
  *     4. Cloudflare Workers AI free (useCloudflare + cfAccountId + cfToken): @cf/meta/llama-3.3-70b-instruct-fp8-fast
  *     5. Free Google Translate fallback: android-at POST -> ios-it -> dict-chrome-ex -> gtx
@@ -86,11 +86,17 @@ const AI_ERR_COOLDOWN_MS = 5 * 60 * 1000;
 const AI_MAX_LINES = 120;
 const AI_MAX_CHARS = 6000;
 const DEFAULT_GEMINI_MODELS = ["gemini-helium", "gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
-const DEFAULT_VERCEL_MODEL = "google/gemini-3.5-flash-lite";
+const DEFAULT_VERCEL_MODELS = [
+  "google/gemini-2.5-flash-lite",
+  "openai/gpt-5-nano",
+  "openai/gpt-4.1-nano",
+];
 const DEFAULT_OPENROUTER_MODEL = "openrouter/free";
 const DEFAULT_CF_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const GEMINI_MODEL_RE = /^[A-Za-z0-9._-]+$/;
-const VERCEL_MODEL_RE = /^[A-Za-z0-9._:/-]+$/;
+const VERCEL_MODEL_RE = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._:/-]+$/;
+const EXPENSIVE_VERCEL_MODEL_RE =
+  /^(?:openai\/gpt-4o(?:$|-(?!mini\b))|openai\/gpt-4\.1(?:-fast)?$|openai\/gpt-4\.5|openai\/gpt-5(?:\.\d+)?(?:$|-(?!nano\b|mini\b))|openai\/gpt-6|openai\/o[134](?:$|-(?!mini\b))|anthropic\/claude-(?:opus|sonnet)|google\/gemini-(?:(?:2\.5|3(?:\.\d+)?|4(?:\.\d+)?)-pro|4-neon|helium|4-hydrogen)|alibaba\/qwen[\d.]*-max)/i;
 const OPENROUTER_MODEL_RE = /^[A-Za-z0-9._:/-]+$/;
 const CF_ACCOUNT_ID_RE = /^[a-fA-F0-9]{16,64}$/;
 const CF_MODEL_RE = /^@[A-Za-z0-9._/-]+$/;
@@ -687,7 +693,7 @@ function resolveAiConfig() {
     geminiModel: GEMINI_MODEL_RE.test(rawGeminiModel) ? rawGeminiModel : "",
     useVercel: resolveBoolSetting("useVercel", "spotify_lyrics_use_vercel", DEFAULT_USE_AI_PROVIDER),
     vercelKey: readConfigSecret("vercelKey", "spotify_lyrics_vercel_key"),
-    vercelModel: VERCEL_MODEL_RE.test(rawVercelModel) ? rawVercelModel : DEFAULT_VERCEL_MODEL,
+    vercelModel: VERCEL_MODEL_RE.test(rawVercelModel) ? rawVercelModel : "",
     useOpenrouter: resolveBoolSetting("useOpenrouter", "spotify_lyrics_use_openrouter", DEFAULT_USE_AI_PROVIDER),
     openrouterKey: readConfigSecret("openrouterKey", "spotify_lyrics_openrouter_key"),
     openrouterModel: OPENROUTER_MODEL_RE.test(rawOpenRouterModel) ? rawOpenRouterModel : DEFAULT_OPENROUTER_MODEL,
@@ -727,6 +733,17 @@ function collectAiConfigWarnings(aiConfig) {
       warnings.push(argName + " contains whitespace");
     }
   }
+  if (
+    aiConfig &&
+    aiConfig.useVercel !== false &&
+    aiConfig.vercelKey &&
+    aiConfig.vercelModel &&
+    EXPENSIVE_VERCEL_MODEL_RE.test(aiConfig.vercelModel)
+  ) {
+    warnings.push(
+      "vercelModel " + aiConfig.vercelModel + " is high-cost (leave blank/none for cheap Free-Tier defaults)",
+    );
+  }
   if (!aiConfig || aiConfig.useCloudflare !== false) {
     const cleanedCfAccountId = cleanOptionalValue(
       readUnfilteredConfigValue("cfAccountId", "spotify_lyrics_cf_account_id"),
@@ -755,11 +772,14 @@ function buildAiProviders(aiConfig) {
     }
   }
   if (aiConfig.useVercel !== false && aiConfig.vercelKey) {
-    list.push({
-      type: "vercel",
-      name: "vercel:" + aiConfig.vercelModel,
-      model: aiConfig.vercelModel,
-    });
+    const vercelModels = [];
+    if (aiConfig.vercelModel) vercelModels.push(aiConfig.vercelModel);
+    for (let i = 0; i < DEFAULT_VERCEL_MODELS.length; i++) {
+      if (vercelModels.indexOf(DEFAULT_VERCEL_MODELS[i]) === -1) vercelModels.push(DEFAULT_VERCEL_MODELS[i]);
+    }
+    for (let i = 0; i < vercelModels.length; i++) {
+      list.push({ type: "vercel", name: "vercel:" + vercelModels[i], model: vercelModels[i] });
+    }
   }
   if (aiConfig.useOpenrouter !== false && aiConfig.openrouterKey) {
     list.push({
@@ -1894,10 +1914,14 @@ async function runAiChunk(provider, chunk, sourceLang, targetLang, aiConfig, aiD
       ],
       max_tokens: 4096,
     };
-    if (/^google\/gemini-4/i.test(provider.model)) {
+    if (/^google\/gemini-2\.5/i.test(provider.model)) {
+      payload.reasoning_effort = "none";
+    } else if (/^google\/gemini-(?:helium|3|4)/i.test(provider.model)) {
       payload.reasoning_effort = "low";
-    } else if (/^google\/gemini-(?:helium|3)/i.test(provider.model)) {
+    } else if (/^openai\/gpt-5/i.test(provider.model)) {
       payload.reasoning_effort = "minimal";
+    } else if (/^deepseek\/deepseek-v4/i.test(provider.model)) {
+      payload.reasoning_effort = "none";
     }
   } else if (provider.type === "openrouter") {
     url = "https://openrouter.ai/api/v1/chat/completions";
@@ -2007,15 +2031,25 @@ function countDownstreamAvailableTiers(aiProviders, currentIndex, aiState, now) 
 }
 
 function isProviderGroupFatalError(provider, status, msg) {
-  if (!provider || provider.type !== "gemini") return false;
-  if (status === 401 || status === 403) return true;
-  if (
-    status === 400 &&
-    /location is not supported|api key not valid|api_key_invalid|api key expired|api_key_expired|billing/i.test(
-      msg || "",
-    )
-  ) {
-    return true;
+  if (!provider) return false;
+  if (provider.type === "gemini") {
+    if (status === 401 || status === 403) return true;
+    if (
+      status === 400 &&
+      /location is not supported|api key not valid|api_key_invalid|api key expired|api_key_expired|billing/i.test(
+        msg || "",
+      )
+    ) {
+      return true;
+    }
+    return false;
+  }
+  if (provider.type === "vercel") {
+    if (status === 401 || status === 402) return true;
+    if (status === 403 && /customer_verification_required|payment method/i.test(msg || "")) {
+      return true;
+    }
+    return false;
   }
   return false;
 }
@@ -2375,6 +2409,9 @@ function formatModelBadge(providerName, cachedBy, sourceNote) {
   else if (eff === "gemini:gemini-3.5-flash-lite") label = "Gemini 3.5 Flash-Lite";
   else if (eff === "gemini:gemini-3.1-flash-lite") label = "Gemini 3.1 Flash-Lite";
   else if (eff.indexOf("gemini:") === 0) label = "Gemini " + eff.slice(7);
+  else if (eff === "vercel:google/gemini-2.5-flash-lite") label = "Vercel Gemini 2.5 Lite";
+  else if (eff === "vercel:openai/gpt-5-nano") label = "Vercel GPT-5 Nano";
+  else if (eff === "vercel:openai/gpt-4.1-nano") label = "Vercel GPT-4.1 Nano";
   else if (eff === "vercel:google/gemini-3.5-flash-lite") label = "Vercel Gemini 3.5 Lite";
   else if (eff.indexOf("vercel:") === 0) label = "Vercel " + eff.slice(7);
   else if (eff === "openrouter:openrouter/free") label = "OpenRouter";

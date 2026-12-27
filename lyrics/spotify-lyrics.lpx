@@ -1,5 +1,5 @@
 #!name = Spotify Lyrics Translation (Google / AI)
-#!desc = Requires MITM HTTPS decryption (with a trusted CA certificate) and a proxy node that can reach Google. Free Google Translate by default (no key required). Optional keys with per-provider toggle switches enable: Google Gemini (gemini-helium -> gemini-4-hydrogen -> gemini-3.5-flash-lite -> gemini-3.1-flash-lite) -> Vercel AI Gateway (default google/gemini-3.5-flash-lite) -> OpenRouter (openrouter/free) -> Cloudflare Workers AI -> Google Translate fallback.
+#!desc = Requires MITM HTTPS decryption (with a trusted CA certificate) and a proxy node that can reach Google. Free Google Translate by default (no key required). Optional keys with per-provider toggle switches enable: Google Gemini (gemini-helium -> gemini-4-hydrogen -> gemini-3.5-flash-lite -> gemini-3.1-flash-lite) -> Vercel AI Gateway (cheap Free-Tier priority: google/gemini-2.5-flash-lite -> openai/gpt-5-nano -> openai/gpt-4.1-nano) -> OpenRouter (openrouter/free) -> Cloudflare Workers AI -> Google Translate fallback.
 #!openUrl = https://github.com/libertydragonn/spotify-modules
 #!tag = Spotify, Lyrics, Translate
 #!system = iOS,iPadOS,macOS
@@ -16,7 +16,7 @@ useGemini = switch,true,tag=Enable Google Gemini,desc=Toggle Google Gemini on/of
 geminiKey = input,"",tag=Gemini API Key (optional),desc=Google AI Studio API key (gemini-helium -> gemini-4-hydrogen -> gemini-3.5-flash-lite -> gemini-3.1-flash-lite). Leave blank to skip.
 useVercel = switch,true,tag=Enable Vercel AI Gateway,desc=Toggle Vercel AI Gateway on/off without clearing vercelKey
 vercelKey = input,"",tag=Vercel AI Gateway Key (optional),desc=Vercel AI Gateway API key (Free Tier includes $5/mo credits after adding a payment method). Leave blank to skip.
-vercelModel = input,"google/gemini-3.5-flash-lite",tag=Vercel Model (optional),desc=Vercel AI Gateway model slug (default google/gemini-3.5-flash-lite; e.g. openai/gpt-4o-mini)
+vercelModel = input,"",tag=Vercel Model (optional),desc=Leave blank for cheap Free-Tier auto chain (google/gemini-2.5-flash-lite -> openai/gpt-5-nano -> openai/gpt-4.1-nano). Avoid high-cost models like openai/gpt-4o.
 useOpenrouter = switch,true,tag=Enable OpenRouter,desc=Toggle OpenRouter on/off without clearing openrouterKey
 openrouterKey = input,"",tag=OpenRouter API Key (optional),desc=OpenRouter API key using openrouter/free. Leave blank to skip.
 useCloudflare = switch,true,tag=Enable Cloudflare AI,desc=Toggle Cloudflare Workers AI on/off without clearing cfAccountId/cfToken

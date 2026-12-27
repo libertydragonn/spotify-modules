@@ -2513,7 +2513,7 @@ async function runTests() {
     );
   });
 
-  await test("Vercel AI Gateway request format, reasoning_effort, badge, model override, cooldown, and secret redaction", async () => {
+  await test("Vercel AI Gateway cheap-first chain, reasoning_effort, badges, intra-group fallback, group-fatal errors, warning, and secret redaction", async () => {
     const secret = "vck_SUPER_SECRET_VERCEL_TOKEN_987";
     const store = {};
     const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "Vercel song")] });
@@ -2529,8 +2529,8 @@ async function runTests() {
         assert.strictEqual(req["auto-cookie"], false);
         assert.ok(!req.url.includes(secret));
         const bodyObj = JSON.parse(req.body);
-        assert.strictEqual(bodyObj.model, "google/gemini-3.5-flash-lite");
-        assert.strictEqual(bodyObj.reasoning_effort, "minimal");
+        assert.strictEqual(bodyObj.model, "google/gemini-2.5-flash-lite");
+        assert.strictEqual(bodyObj.reasoning_effort, "none");
         assert.strictEqual(bodyObj.max_tokens, 4096);
         assert.strictEqual(bodyObj.messages[0].role, "system");
         assert.strictEqual(bodyObj.messages[1].role, "user");
@@ -2543,7 +2543,7 @@ async function runTests() {
     assert.deepStrictEqual(r1.requests.map((r) => r.provider), ["vercel"]);
     assert.strictEqual(
       decodeColorLyrics(Buffer.from(r1.result.body)).lines[0].words,
-      "Vercel song\nVercel 譯文  〔Vercel Gemini 3.5 Lite〕",
+      "Vercel song\nVercel 譯文  〔Vercel Gemini 2.5 Lite〕",
     );
     assert.ok(!JSON.stringify(store).includes(secret));
     assert.ok(!r1.logs.join("\n").includes(secret));
@@ -2556,30 +2556,70 @@ async function runTests() {
     assert.strictEqual(rCached.requests.length, 0);
     assert.strictEqual(
       decodeColorLyrics(Buffer.from(rCached.result.body)).lines[0].words,
-      "Vercel song\nVercel 譯文  〔Vercel Gemini 3.5 Lite·快取〕",
+      "Vercel song\nVercel 譯文  〔Vercel Gemini 2.5 Lite·快取〕",
     );
 
-    // Custom non-reasoning model omits reasoning_effort and uses 〔Vercel <model>〕 badge
-    const rCustom = await runScript({
+    // Custom non-reasoning model openai/gpt-4.1-nano omits reasoning_effort and uses 〔Vercel GPT-4.1 Nano〕
+    const r41Nano = await runScript({
       store: {},
       body: song,
-      argument: { showModel: "true", vercelKey: secret, vercelModel: "openai/gpt-4o-mini" },
+      argument: { showModel: "true", vercelKey: secret, vercelModel: "openai/gpt-4.1-nano" },
       translateHandler: (req) => {
         const bodyObj = JSON.parse(req.body);
-        assert.strictEqual(bodyObj.model, "openai/gpt-4o-mini");
+        assert.strictEqual(bodyObj.model, "openai/gpt-4.1-nano");
         assert.strictEqual(bodyObj.reasoning_effort, undefined);
         return {
           status: 200,
-          body: JSON.stringify({ choices: [{ message: { content: '{"t":["Mini 譯文"]}' } }] }),
+          body: JSON.stringify({ choices: [{ message: { content: '{"t":["Nano41 譯文"]}' } }] }),
+        };
+      },
+    });
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(r41Nano.result.body)).lines[0].words,
+      "Vercel song\nNano41 譯文  〔Vercel GPT-4.1 Nano〕",
+    );
+
+    // Arbitrary custom non-reasoning model omits reasoning_effort and uses 〔Vercel <model>〕 badge
+    const rCustom = await runScript({
+      store: {},
+      body: song,
+      argument: { showModel: "true", vercelKey: secret, vercelModel: "alibaba/qwen-3-14b" },
+      translateHandler: (req) => {
+        const bodyObj = JSON.parse(req.body);
+        assert.strictEqual(bodyObj.model, "alibaba/qwen-3-14b");
+        assert.strictEqual(bodyObj.reasoning_effort, undefined);
+        return {
+          status: 200,
+          body: JSON.stringify({ choices: [{ message: { content: '{"t":["Qwen 譯文"]}' } }] }),
         };
       },
     });
     assert.strictEqual(
       decodeColorLyrics(Buffer.from(rCustom.result.body)).lines[0].words,
-      "Vercel song\nMini 譯文  〔Vercel openai/gpt-4o-mini〕",
+      "Vercel song\nQwen 譯文  〔Vercel alibaba/qwen-3-14b〕",
     );
 
-    // google/gemini-4-* uses reasoning_effort: "low"
+    // openai/gpt-5-nano uses reasoning_effort: "minimal" and 〔Vercel GPT-5 Nano〕
+    const r5Nano = await runScript({
+      store: {},
+      body: song,
+      argument: { showModel: "true", vercelKey: secret, vercelModel: "openai/gpt-5-nano" },
+      translateHandler: (req) => {
+        const bodyObj = JSON.parse(req.body);
+        assert.strictEqual(bodyObj.model, "openai/gpt-5-nano");
+        assert.strictEqual(bodyObj.reasoning_effort, "minimal");
+        return {
+          status: 200,
+          body: JSON.stringify({ choices: [{ message: { content: '{"t":["Nano5 譯文"]}' } }] }),
+        };
+      },
+    });
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(r5Nano.result.body)).lines[0].words,
+      "Vercel song\nNano5 譯文  〔Vercel GPT-5 Nano〕",
+    );
+
+    // google/gemini-4-* uses reasoning_effort: "low" (and emits high-cost warning)
     const rG4 = await runScript({
       store: {},
       body: song,
@@ -2598,15 +2638,137 @@ async function runTests() {
       decodeColorLyrics(Buffer.from(rG4.result.body)).lines[0].words,
       "Vercel song\n氫四譯文  〔Vercel google/gemini-4-hydrogen〕",
     );
+    assert.ok(rG4.logs.some((l) => l.includes("config warning:") && l.includes("high-cost")), rG4.logs.join("\n"));
 
-    // HTTP 403 RestrictedModelsError redacts token, sets 10m auth cooldown, and falls back to OpenRouter
+    // deepseek/deepseek-v4* uses reasoning_effort: "none"
+    const rDS = await runScript({
+      store: {},
+      body: song,
+      argument: { showModel: "true", vercelKey: secret, vercelModel: "deepseek/deepseek-v4.1-flash" },
+      translateHandler: (req) => {
+        const bodyObj = JSON.parse(req.body);
+        assert.strictEqual(bodyObj.model, "deepseek/deepseek-v4.1-flash");
+        assert.strictEqual(bodyObj.reasoning_effort, "none");
+        return {
+          status: 200,
+          body: JSON.stringify({ choices: [{ message: { content: '{"t":["DS 譯文"]}' } }] }),
+        };
+      },
+    });
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(rDS.result.body)).lines[0].words,
+      "Vercel song\nDS 譯文  〔Vercel deepseek/deepseek-v4.1-flash〕",
+    );
+
+    // vercelModel="openai/gpt-4o" emits high-cost warning without leaking secret
+    const rWarn = await runScript({
+      store: {},
+      body: song,
+      argument: { showModel: "true", vercelKey: secret, vercelModel: "openai/gpt-4o" },
+      translateHandler: () => ({
+        status: 200,
+        body: JSON.stringify({ choices: [{ message: { content: '{"t":["4o 譯文"]}' } }] }),
+      }),
+    });
+    assert.ok(
+      rWarn.logs.some((l) => l.includes("config warning:") && l.includes("openai/gpt-4o") && l.includes("high-cost")),
+      rWarn.logs.join("\n"),
+    );
+    assert.ok(!rWarn.logs.join("\n").includes(secret));
+
+    // vercelModel="auto" (no slash) resolves cleanly to cheap default chain (google/gemini-2.5-flash-lite)
+    const rAuto = await runScript({
+      store: {},
+      body: song,
+      argument: { showModel: "true", vercelKey: secret, vercelModel: "auto" },
+      translateHandler: (req) => {
+        const bodyObj = JSON.parse(req.body);
+        assert.strictEqual(bodyObj.model, "google/gemini-2.5-flash-lite");
+        assert.strictEqual(bodyObj.reasoning_effort, "none");
+        return {
+          status: 200,
+          body: JSON.stringify({ choices: [{ message: { content: '{"t":["自動平價"]}' } }] }),
+        };
+      },
+    });
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(rAuto.result.body)).lines[0].words,
+      "Vercel song\n自動平價  〔Vercel Gemini 2.5 Lite〕",
+    );
+
+    // Legacy restricted vercelModel returning 403 cools down ONLY that model and falls through to google/gemini-2.5-flash-lite
+    const storeLegacy = {};
+    const legacyModels = [];
+    const rLegacy = await runScript({
+      store: storeLegacy,
+      body: song,
+      argument: { showModel: "true", vercelKey: secret, vercelModel: "google/gemini-3.5-flash-lite" },
+      translateHandler: (req) => {
+        const m = JSON.parse(req.body).model;
+        legacyModels.push(m);
+        if (m === "google/gemini-3.5-flash-lite") {
+          return {
+            status: 403,
+            body: JSON.stringify({ error: { message: "RestrictedModelsError for " + secret } }),
+          };
+        }
+        assert.strictEqual(m, "google/gemini-2.5-flash-lite");
+        return {
+          status: 200,
+          body: JSON.stringify({ choices: [{ message: { content: '{"t":["舊模型降級成功"]}' } }] }),
+        };
+      },
+    });
+    assert.deepStrictEqual(legacyModels, ["google/gemini-3.5-flash-lite", "google/gemini-2.5-flash-lite"]);
+    assert.ok(!rLegacy.logs.join("\n").includes(secret));
+    const savedLegacy = JSON.parse(storeLegacy.spotify_lyrics_ai_state_v1);
+    assert.ok(savedLegacy.cooldowns["vercel:google/gemini-3.5-flash-lite"] > Date.now() + 5 * 60 * 1000);
+    assert.strictEqual(savedLegacy.cooldowns["vercel:google/gemini-2.5-flash-lite"], undefined);
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(rLegacy.result.body)).lines[0].words,
+      "Vercel song\n舊模型降級成功  〔Vercel Gemini 2.5 Lite〕",
+    );
+
+    // Per-model 429 cascades through all cheap Vercel models: 2.5-flash-lite -> gpt-5-nano -> gpt-4.1-nano
+    const store429 = {};
+    const tried429 = [];
+    const r429 = await runScript({
+      store: store429,
+      body: song,
+      argument: { showModel: "true", vercelKey: secret },
+      translateHandler: (req) => {
+        const m = JSON.parse(req.body).model;
+        tried429.push(m);
+        if (m === "google/gemini-2.5-flash-lite" || m === "openai/gpt-5-nano") {
+          return { status: 429, body: JSON.stringify({ error: { message: "rate limit" } }) };
+        }
+        assert.strictEqual(m, "openai/gpt-4.1-nano");
+        return {
+          status: 200,
+          body: JSON.stringify({ choices: [{ message: { content: '{"t":["4.1Nano保底"]}' } }] }),
+        };
+      },
+    });
+    assert.deepStrictEqual(tried429, [
+      "google/gemini-2.5-flash-lite",
+      "openai/gpt-5-nano",
+      "openai/gpt-4.1-nano",
+    ]);
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(r429.result.body)).lines[0].words,
+      "Vercel song\n4.1Nano保底  〔Vercel GPT-4.1 Nano〕",
+    );
+
+    // All 3 default Vercel models returning 403 RestrictedModelsError cool down all 3 and fall back to OpenRouter
     const storeErr = {};
+    const errModels = [];
     const rErr = await runScript({
       store: storeErr,
       body: song,
       argument: { showModel: "true", vercelKey: secret, openrouterKey: "sk-or-FB" },
       translateHandler: (req) => {
         if (req.provider === "vercel") {
+          errModels.push(JSON.parse(req.body).model);
           return {
             status: 403,
             body: JSON.stringify({
@@ -2621,17 +2783,24 @@ async function runTests() {
         };
       },
     });
-    assert.deepStrictEqual(rErr.requests.map((r) => r.provider), ["vercel", "openrouter"]);
+    assert.deepStrictEqual(errModels, [
+      "google/gemini-2.5-flash-lite",
+      "openai/gpt-5-nano",
+      "openai/gpt-4.1-nano",
+    ]);
+    assert.deepStrictEqual(rErr.requests.map((r) => r.provider), ["vercel", "vercel", "vercel", "openrouter"]);
     assert.ok(!rErr.logs.join("\n").includes(secret));
     assert.ok(rErr.logs.join("\n").includes("[redacted]"), rErr.logs.join("\n"));
     const savedErr = JSON.parse(storeErr.spotify_lyrics_ai_state_v1);
-    assert.ok(savedErr.cooldowns["vercel:google/gemini-3.5-flash-lite"] > Date.now() + 5 * 60 * 1000);
+    assert.ok(savedErr.cooldowns["vercel:google/gemini-2.5-flash-lite"] > Date.now() + 5 * 60 * 1000);
+    assert.ok(savedErr.cooldowns["vercel:openai/gpt-5-nano"] > Date.now() + 5 * 60 * 1000);
+    assert.ok(savedErr.cooldowns["vercel:openai/gpt-4.1-nano"] > Date.now() + 5 * 60 * 1000);
     assert.strictEqual(
       decodeColorLyrics(Buffer.from(rErr.result.body)).lines[0].words,
       "Vercel song\n改走OR  〔OpenRouter〕",
     );
 
-    // HTTP 402 falls back cleanly to Google Translate and triggers auth cooldown
+    // Group-fatal HTTP 402 skips remaining Vercel models immediately (only 1 Vercel request), cools down all 3, and falls back to Google Translate
     const store402 = {};
     const r402 = await runScript({
       store: store402,
@@ -2644,11 +2813,45 @@ async function runTests() {
         return { status: 200, body: defaultGoogleBody(req.provider, q, () => "Google保底") };
       },
     });
+    assert.strictEqual(r402.requests.filter((r) => r.provider === "vercel").length, 1);
     assert.ok(!r402.logs.join("\n").includes(secret));
-    assert.ok(JSON.parse(store402.spotify_lyrics_ai_state_v1).cooldowns["vercel:google/gemini-3.5-flash-lite"] > Date.now() + 5 * 60 * 1000);
+    const cd402 = JSON.parse(store402.spotify_lyrics_ai_state_v1).cooldowns;
+    assert.ok(cd402["vercel:google/gemini-2.5-flash-lite"] > Date.now() + 5 * 60 * 1000);
+    assert.ok(cd402["vercel:openai/gpt-5-nano"] > Date.now() + 5 * 60 * 1000);
+    assert.ok(cd402["vercel:openai/gpt-4.1-nano"] > Date.now() + 5 * 60 * 1000);
     assert.strictEqual(
       decodeColorLyrics(Buffer.from(r402.result.body)).lines[0].words,
       "Vercel song\nGoogle保底  〔Google 翻譯〕",
+    );
+
+    // Group-fatal HTTP 403 customer_verification_required skips remaining Vercel models immediately
+    const storeVerify = {};
+    const rVerify = await runScript({
+      store: storeVerify,
+      body: song,
+      argument: { showModel: "true", vercelKey: secret, openrouterKey: "sk-or-FB" },
+      translateHandler: (req) => {
+        if (req.provider === "vercel") {
+          return {
+            status: 403,
+            body: JSON.stringify({ error: { message: "customer_verification_required: add payment method" } }),
+          };
+        }
+        assert.strictEqual(req.provider, "openrouter");
+        return {
+          status: 200,
+          body: JSON.stringify({ choices: [{ message: { content: '{"t":["驗證轉OR"]}' } }] }),
+        };
+      },
+    });
+    assert.deepStrictEqual(rVerify.requests.map((r) => r.provider), ["vercel", "openrouter"]);
+    const cdVerify = JSON.parse(storeVerify.spotify_lyrics_ai_state_v1).cooldowns;
+    assert.ok(cdVerify["vercel:google/gemini-2.5-flash-lite"] > Date.now() + 5 * 60 * 1000);
+    assert.ok(cdVerify["vercel:openai/gpt-5-nano"] > Date.now() + 5 * 60 * 1000);
+    assert.ok(cdVerify["vercel:openai/gpt-4.1-nano"] > Date.now() + 5 * 60 * 1000);
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(rVerify.result.body)).lines[0].words,
+      "Vercel song\n驗證轉OR  〔OpenRouter〕",
     );
   });
 
