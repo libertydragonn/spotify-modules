@@ -125,7 +125,7 @@ const AI_STATE_STORE_KEY = "spotify_lyrics_ai_state_v1";
 // Bump SCRIPT_VERSION on every behavior change: stored AI cooldowns from an older script (or from a
 // different provider/model configuration) are ignored automatically, so updating the module never
 // leaves the user stuck on a stale cooldown unless they explicitly want to keep it.
-const SCRIPT_VERSION = "2026-12-27.9";
+const SCRIPT_VERSION = "2026-12-27.10";
 const AI_STATE_SCHEMA = 2;
 const AI_COOLDOWN_MS = 5 * 60 * 1000;
 const AI_OPENROUTER_429_COOLDOWN_MS = 60 * 1000;
@@ -2086,13 +2086,31 @@ function extractGeminiText(bodyText) {
 function extractOpenAiText(bodyText, label) {
   const data = JSON.parse(bodyText);
   if (data && data.error) {
-    throw new Error((data.error && data.error.message) || String(data.error));
+    const err = data.error;
+    let detail = typeof err === "string" ? err : (err && err.message) || String(err);
+    const meta = err && typeof err === "object" ? err.metadata : null;
+    if (meta && typeof meta === "object") {
+      const extra = [];
+      if (typeof meta.provider_name === "string" && meta.provider_name) extra.push(meta.provider_name);
+      if (typeof meta.error_type === "string" && meta.error_type) extra.push(meta.error_type);
+      if (extra.length > 0) detail += " [" + extra.join(", ") + "]";
+    }
+    throw new Error(detail);
   }
   if (data && data.success === false && Array.isArray(data.errors) && data.errors[0]) {
     throw new Error(data.errors[0].message || String(data.errors[0]));
   }
-  const msg = data && Array.isArray(data.choices) && data.choices[0] ? data.choices[0].message : null;
+  const choice = data && Array.isArray(data.choices) && data.choices[0] ? data.choices[0] : null;
+  const msg = choice ? choice.message : null;
+  const finishReason = choice && typeof choice.finish_reason === "string" ? choice.finish_reason : "";
   if (msg) {
+    if (typeof msg.refusal === "string" && msg.refusal.trim()) {
+      throw makeControlError("AI refusal: " + msg.refusal.replace(/\s+/g, " ").trim().slice(0, 120), true);
+    }
+    const finishControl = finishReason.toLowerCase();
+    if (finishControl === "length" || finishControl === "content_filter" || finishControl === "tool_calls") {
+      throw makeControlError("finishReason:" + finishReason + " (no usable text)", true);
+    }
     if (typeof msg.content === "string" && msg.content.trim()) return msg.content;
     if (Array.isArray(msg.content)) {
       const joined = msg.content
@@ -2101,6 +2119,14 @@ function extractOpenAiText(bodyText, label) {
         })
         .join("");
       if (joined.trim()) return joined;
+    }
+    // A 200 response with only hidden reasoning (no visible content) is a model-output problem,
+    // not a provider outage: surface a clear no-cooldown reason instead of cooling the provider.
+    if (
+      (typeof msg.reasoning === "string" && msg.reasoning.trim()) ||
+      (typeof msg.reasoning_content === "string" && msg.reasoning_content.trim())
+    ) {
+      throw makeControlError("empty " + label + " content (reasoning only)", true);
     }
   }
   if (data && data.result && typeof data.result.response === "string" && data.result.response.trim()) {
@@ -2184,7 +2210,28 @@ function parseAiTranslationArray(rawText, batch, transMap) {
         : parsed && Array.isArray(parsed.lines)
           ? parsed.lines
           : null;
-  if (!Array.isArray(arr) || arr.length !== batch.length) {
+  // Conservative repair: models sometimes wrap the array with leading/trailing empty items.
+  // Drop only blank/non-string entries at the edges (never in the middle, never real text),
+  // so line alignment stays guaranteed. A missing line or extra real text still fails the batch.
+  let candidate = arr;
+  if (Array.isArray(candidate) && candidate.length > batch.length) {
+    const originalLength = candidate.length;
+    while (candidate.length > batch.length && (typeof candidate[0] !== "string" || !candidate[0].trim())) {
+      candidate = candidate.slice(1);
+    }
+    while (
+      candidate.length > batch.length &&
+      (typeof candidate[candidate.length - 1] !== "string" || !candidate[candidate.length - 1].trim())
+    ) {
+      candidate = candidate.slice(0, -1);
+    }
+    if (candidate.length !== originalLength) {
+      console.log(
+        "spotify-lyrics: ignored " + (originalLength - candidate.length) + " leading/trailing blank AI entries",
+      );
+    }
+  }
+  if (!Array.isArray(candidate) || candidate.length !== batch.length) {
     throw makeControlError(
       "AI line count mismatch (" + (Array.isArray(arr) ? arr.length : "invalid") + "/" + batch.length + ")",
       true,
@@ -2193,10 +2240,10 @@ function parseAiTranslationArray(rawText, batch, transMap) {
   const cleanedLines = [];
   let changedCount = 0;
   for (let i = 0; i < batch.length; i++) {
-    if (typeof arr[i] !== "string" || !arr[i].trim()) {
+    if (typeof candidate[i] !== "string" || !candidate[i].trim()) {
       throw makeControlError("AI returned empty line", true);
     }
-    const lineOut = cleanTranslatedLine(batch[i], arr[i]);
+    const lineOut = cleanTranslatedLine(batch[i], candidate[i]);
     cleanedLines.push(lineOut);
     if (lineOut !== batch[i]) changedCount++;
   }

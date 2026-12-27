@@ -4870,6 +4870,121 @@ async function runTests() {
     assert.ok(rParse.logs.every((l) => !l.includes("AIzaEDGE_PARSE")), rParse.logs.join("\n"));
   });
 
+  await test("OpenAI-compatible finish reasons, refusals and reasoning-only replies are no-cooldown diagnostics; array parsing trims only edge blanks and rejects real misalignment", async () => {
+    const song = makeColorLyrics({
+      language: "en",
+      lines: [makeLine(0, "Line one"), makeLine(10, "Line two")],
+    });
+    const baseArg = {
+      showModel: "true",
+      strictModel: "true",
+      cache: "false",
+      vercelKey: "vck_PARSE",
+      vercelModel: "deepseek/deepseek-v4.1-flash-1214",
+    };
+
+    const noCooldownCases = [
+      {
+        name: "length",
+        body: { choices: [{ finish_reason: "length", message: { content: '{"t":["partial' } }] },
+        expect: "finishReason:length (no usable text)",
+      },
+      {
+        name: "content_filter",
+        body: { choices: [{ finish_reason: "content_filter", message: { content: "" } }] },
+        expect: "finishReason:content_filter (no usable text)",
+      },
+      {
+        name: "refusal",
+        body: { choices: [{ finish_reason: "stop", message: { content: "", refusal: "I can't translate that" } }] },
+        expect: "AI refusal: I can't translate that",
+      },
+      {
+        name: "reasoning only",
+        body: { choices: [{ finish_reason: "stop", message: { content: "", reasoning_content: "hidden thinking" } }] },
+        expect: "empty vercel content (reasoning only)",
+      },
+    ];
+    for (const c of noCooldownCases) {
+      const store = {};
+      const r = await runScript({
+        loon: true,
+        store,
+        body: song,
+        argument: baseArg,
+        translateHandler: () => ({ status: 200, body: JSON.stringify(c.body) }),
+      });
+      assert.deepStrictEqual({ ...r.result }, {}, c.name);
+      assert.strictEqual(r.notifications.length, 1, c.name);
+      assert.ok(r.notifications[0].includes(c.expect), c.name + ": " + r.notifications[0]);
+      assert.strictEqual(
+        store.spotify_lyrics_ai_state_v1,
+        undefined,
+        c.name + " must not cool down the provider",
+      );
+    }
+
+    // Leading/trailing blank entries are harmless wrapping noise: trim them and keep alignment.
+    const rTrim = await runScript({
+      loon: true,
+      store: {},
+      body: song,
+      argument: baseArg,
+      translateHandler: () => ({
+        status: 200,
+        body: JSON.stringify({
+          choices: [
+            {
+              finish_reason: "stop",
+              message: { content: JSON.stringify({ t: ["", "譯文一", "譯文二", ""] }) },
+            },
+          ],
+        }),
+      }),
+    });
+    assert.deepStrictEqual(rTrim.requests.map((x) => x.provider), ["vercel"]);
+    const decTrim = decodeColorLyrics(Buffer.from(rTrim.result.body));
+    assert.deepStrictEqual(decTrim.lines.map((l) => l.words), [
+      "Line one\n譯文一  〔Vercel DeepSeek V4.1 Flash〕",
+      "Line two\n譯文二",
+    ]);
+    assert.ok(
+      rTrim.logs.some((l) => l.includes("ignored 2 leading/trailing blank AI entries")),
+      rTrim.logs.join("\n"),
+    );
+
+    // Extra real text (middle, or unblank edges) is NEVER guessed at; the batch fails without cooldown and logs a preview.
+    for (const t of [
+      ["譯文一", "多出來的一句", "譯文二"],
+      ["前綴說明", "譯文一", "譯文二"],
+    ]) {
+      const store = {};
+      const rMismatch = await runScript({
+        loon: true,
+        store,
+        body: song,
+        argument: baseArg,
+        translateHandler: () => ({
+          status: 200,
+          body: JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ t: t }) } }] }),
+        }),
+      });
+      assert.deepStrictEqual({ ...rMismatch.result }, {});
+      assert.strictEqual(rMismatch.notifications.length, 1);
+      assert.ok(rMismatch.notifications[0].includes("AI line count mismatch (3/2)"), rMismatch.notifications[0]);
+      assert.ok(
+        rMismatch.logs.some(
+          (l) =>
+            l.includes("AI response parse failed via vercel:deepseek/deepseek-v4.1-flash-1214") &&
+            l.includes("AI line count mismatch (3/2)") &&
+            l.includes("response prefix:"),
+        ),
+        rMismatch.logs.join("\n"),
+      );
+      assert.strictEqual(store.spotify_lyrics_ai_state_v1, undefined, "mismatch must not cool down the provider");
+    }
+  });
+
   await test("skips redundant persistentStore writes on unchanged state and retains 20 songs under 48-entry / 7-day cache", async () => {
     const baseNow = 1_700_000_000_000;
     const futureCd = baseNow + 10 * 60 * 1000;
