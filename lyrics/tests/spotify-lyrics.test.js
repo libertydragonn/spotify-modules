@@ -1227,6 +1227,69 @@ async function runTests() {
     );
   });
 
+  await test("vocalization filter skips English and CJK repeated hums/la-la lines without dropping normal lyrics", async () => {
+    const skipped = [
+      "♪",
+      "Oh oh oh",
+      "La la la",
+      "Lala",
+      "Lalala",
+      "Doo doo",
+      "啊啊啊",
+      "啊啊",
+      "啦啦啦",
+      "哈哈",
+      "哈哈哈",
+      "嗯嗯",
+      "喔喔喔",
+      "嘿哟嘿哟",
+      "ララララ",
+      "あーあー",
+      "ららら",
+      "나나나",
+      "라라라",
+      "아아아",
+      "음음",
+    ];
+    const kept = [
+      "啊，我懂了",
+      "啊呀",
+      "ラブレター",
+      "ラ",
+      "ーーー",
+      "나는 너를",
+      "나",
+      "아이 아이",
+      "Yeah baby",
+      "La",
+      "Banana",
+      "Mama",
+      "Ooh yeah",
+    ];
+    const input = makeColorLyrics({
+      language: "en",
+      lines: skipped.concat(kept).map((text, i) => makeLine(i * 10, text)),
+    });
+    let captured = "";
+    const r = await runScript({
+      body: input,
+      translateHandler: (req, q) => {
+        assert.strictEqual(req.provider, "android-at");
+        captured = q;
+        return { status: 200, body: defaultGoogleBody(req.provider, q, () => "譯") };
+      },
+    });
+    assert.strictEqual(captured, kept.join("\n"));
+    const dec = decodeColorLyrics(Buffer.from(r.result.body));
+    // Only kept lines receive translations; skipped lines stay byte-for-byte untouched.
+    for (let i = 0; i < skipped.length; i++) {
+      assert.strictEqual(dec.lines[i].words, skipped[i], "should stay untranslated: " + skipped[i]);
+    }
+    for (let i = 0; i < kept.length; i++) {
+      assert.ok(dec.lines[skipped.length + i].words.endsWith("\n譯"), "should be translated: " + kept[i]);
+    }
+  });
+
   await test("reconstructs multi-sentence dj=1 line boundaries and falls back on <70% coverage without cooldown", async () => {
     // 1. Multi-sentence line split across sentences with an extra newline inside trans
     const multiInput = makeColorLyrics({
@@ -1298,7 +1361,9 @@ async function runTests() {
   await test("batch splitting limits lines (30), raw chars (1200), and CJK URL-encoded length <= 1800 on GET, and runs batches in parallel", async () => {
     const jpChars = ["あ", "い", "う"];
     // Each 99-char Japanese line encodes to 891 chars: 2 lines fit (1785 <= 1800), 3 lines split into 2 batches (2 + 1) on GET.
-    const jpThree = jpChars.map((ch, idx) => makeLine(idx, ch.repeat(99)));
+    // End each line with a non-vocal kana so the multilingual vocalization filter does not skip these synthetic lines.
+    const jpEnds = ["か", "き", "く"];
+    const jpThree = jpChars.map((ch, idx) => makeLine(idx, ch.repeat(98) + jpEnds[idx]));
     const resJp = await runScript({
       store: { spotify_lyrics_provider_v1: JSON.stringify({ preferred: "ios-it", cooldowns: {} }) },
       body: makeColorLyrics({ language: "ja", lines: jpThree }),

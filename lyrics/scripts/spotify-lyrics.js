@@ -125,7 +125,7 @@ const AI_STATE_STORE_KEY = "spotify_lyrics_ai_state_v1";
 // Bump SCRIPT_VERSION on every behavior change: stored AI cooldowns from an older script (or from a
 // different provider/model configuration) are ignored automatically, so updating the module never
 // leaves the user stuck on a stale cooldown unless they explicitly want to keep it.
-const SCRIPT_VERSION = "2026-12-27.10";
+const SCRIPT_VERSION = "2026-12-27.11";
 const AI_STATE_SCHEMA = 2;
 const AI_COOLDOWN_MS = 5 * 60 * 1000;
 const AI_OPENROUTER_429_COOLDOWN_MS = 60 * 1000;
@@ -1185,20 +1185,61 @@ function isJsonResponse(headers, rawBody) {
 
 const VOCAL_FILLER_RE = /^(?:o+h+|a+h+|u+h+|e+h+|m+h*|h+m+|w+h?o+a+h*|w+o+o+(?:h+o+o+)?|y+a+h+|a+y+e+)$/i;
 const VOCAL_CHANT_RE = /^(?:la|na|da|ba|ha|tra|sha|doo)$/i;
+// Repeated single chant unit inside one token: lala/lalala/nanana/dada/haha/doodoo...
+// Deliberately does NOT match mixed-unit words such as "banana" (ba+na+na).
+const VOCAL_REPEAT_RE = /^(la|na|da|ba|ha|tra|sha|doo)\1+$/i;
+const VOCAL_TOKEN_SPLIT_RE = /[\s()[\]'".,!?~♪\-–—。，！？、；：（）【】「」『』・…〜～]+/;
+// CJK interjection/vocal characters for whole-line repeated-syllable detection.
+const VOCAL_ZH_CHARS_RE = /^[啊呀哦喔噢呃嗯哼嘿啦呐哇哟唷咿喂哈呵嘻嚕囉咯啰嘛耶呦吼呜嗚]+$/;
+const VOCAL_JA_CHARS_RE =
+  /^[あいうえおんらりるれろやゆよわをんはひふへほぁぃぅぇぉゃゅょっーアイウエオンラリルレロヤユヨワヲンハヒフヘホァィゥェォャュョッ]+$/;
+const VOCAL_KO_CHARS_RE = /^[아어오우으음흠헤야와워웨예호후하허히흐라랄나다바]+$/;
+
+function isPeriodicVocalization(chars) {
+  if (chars.length < 2) return false;
+  let same = true;
+  for (let i = 1; i < chars.length; i++) {
+    if (chars[i] !== chars[0]) {
+      same = false;
+      break;
+    }
+  }
+  if (same) return true;
+  if (chars.length >= 4 && chars.length % 2 === 0) {
+    let pair = true;
+    for (let i = 2; i < chars.length; i++) {
+      if (chars[i] !== chars[i % 2]) {
+        pair = false;
+        break;
+      }
+    }
+    if (pair) return true;
+  }
+  return false;
+}
 
 function isVocalizationOnly(line) {
   const trimmed = String(line || "").trim();
   if (!trimmed || trimmed === "♪") return true;
-  const tokens = trimmed.split(/[\s()[\]'".,!?~♪\-–—]+/).filter(Boolean);
+  const tokens = trimmed.split(VOCAL_TOKEN_SPLIT_RE).filter(Boolean);
   if (tokens.length === 0) return true;
   let allFiller = true;
   let allChant = true;
   for (let i = 0; i < tokens.length; i++) {
-    if (!VOCAL_FILLER_RE.test(tokens[i])) allFiller = false;
+    if (!VOCAL_FILLER_RE.test(tokens[i]) && !VOCAL_REPEAT_RE.test(tokens[i])) allFiller = false;
     if (!VOCAL_CHANT_RE.test(tokens[i])) allChant = false;
   }
   if (allFiller) return true;
   if (allChant && tokens.length >= 2) return true;
+  // CJK: only whole-line periodic repetitions of interjection characters (e.g. 啊啊啊,
+  // 啦啦啦, ララララ, あーあー, 나나나, 라라라). Normal words/sentences and single
+  // syllables (La / 啊 / ラ) still go to translation; mixed lines are never matched.
+  const compact = tokens.join("");
+  const chars = Array.from(compact);
+  if (!isPeriodicVocalization(chars)) return false;
+  if (VOCAL_ZH_CHARS_RE.test(compact)) return true;
+  if (VOCAL_JA_CHARS_RE.test(compact) && /[^ー]/.test(compact)) return true;
+  if (VOCAL_KO_CHARS_RE.test(compact)) return true;
   return false;
 }
 
