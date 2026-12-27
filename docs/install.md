@@ -12,6 +12,18 @@
 >
 > `lyrics` 不會修改 Spotify 帳號屬性，只會改寫歌詞回應以提供翻譯／雙語顯示，但仍需要 MITM HTTPS 解密與代理節點，請自行評估使用風險。
 
+## 相容性與已驗證版本
+
+本文件最後對照更新：**2026-12-27**。
+
+| 模組 | 對照 Spotify 版本 | 驗證方式與注意事項 |
+| :--- | :--- | :--- |
+| `full` / `lite` | **Spotify iOS 9.2.x** | 以 9.2.x 的帳號屬性與 `bootstrap`／`customize` protobuf 結構為基準，並有單元測試覆蓋 Premium 偵測、屬性改寫與未知欄位保留。Spotify 若更改帳號屬性名稱（`ads`、`high-bitrate`、`unrestricted`、`subscription-enddate` 等）或巢狀結構，需手動跟進更新。 |
+| `lyrics` | **Spotify iOS 9.2.10**（App 9.2.10.3040／iOS 27.3.1） | 2026-12-27 於實機 PacketTunnel 日誌確認歌詞請求、AI 翻譯、雙語顯示與官方翻譯重用。Spotify 後端欄位或歌詞格式變動仍可能造成解析失敗。 |
+
+- 其他 9.2.x 小版本通常相容，但未逐版實機驗證；低於 9.2 或未來大版本不保證可用。
+- 若 Spotify 更新後功能失效（例如畫面沒有翻譯、日誌只有 `pass-through`、`missing lyrics lines` 或回應解析錯誤），請先確認 App 版本是否已超出上表；回報時請附上 **Spotify App 版本（設定 → 關於）**、**iOS 版本**，以及相關的 `spotify-lyrics:`／`spotify-proto:` 日誌與 `ver=`（不要貼出 API Key 或完整憑證）。
+
 ## 使用前提
 
 1. **開啟 MITM（HTTPS 解密）**：請先在代理工具（Surge / Shadowrocket / Loon / Quantumult X / Stash）中開啟 MITM，並**安裝且信任對應的 CA 憑證**，模組才會生效。模組已自動將解密主機範圍收緊為 `spclient.wg.spotify.com` 與 `*-spclient.spotify.com`。

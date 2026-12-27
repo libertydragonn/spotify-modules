@@ -57,6 +57,9 @@ Works out of the box with **no API key** using multi-endpoint Google Translate, 
 | [Power & performance](docs/performance.md) | Battery/heat troubleshooting tips |
 | [Security & build](docs/security.md) | Hardening, MITM rules, build and tests |
 
+> [!NOTE]
+> **Compatibility:** the current target is **Spotify iOS 9.2.x**. The `lyrics` module has been verified on a real device with Spotify 9.2.10 (app 9.2.10.3040 / iOS 27.3.1). Spotify backend changes may break field parsing or features; see [Compatibility & verified versions (Traditional Chinese)](docs/install.md#相容性與已驗證版本). When reporting an issue, include your Spotify app version and the relevant module log lines (never share API keys).
+
 ## Build & test
 
 Zero dependencies; no `npm install` required:

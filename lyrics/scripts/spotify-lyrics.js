@@ -2,6 +2,15 @@
  * Spotify Lyrics Translation via optional AI LLMs + Google Translate fallback (zero-dependency).
  * Replaces Baidu Translate and removes bundled protobuf-ts / md5 / Env libraries.
  *
+ * Maintenance map (single-file script for proxy compatibility; pure policy helpers stay separated):
+ *   resolveAiConfig / buildAiProviders        provider toggles, explicit *Model, strictModel, aiOrder
+ *   resolveTranslatedLines                    official-alt reuse, AI vs Google fallback, cache policy
+ *   translateLinesWithAi                      per-provider attempts, skip reasons, recovery
+ *   computeAiTierBudget / computeDownstreamReserveMs  time-budget policy (pure)
+ *   resolveAiFailurePolicy                    group-fatal/auth/daily/openrouter cooldown policy (pure)
+ *   runAiChunk                                provider-specific HTTP request construction/parsing
+ *   loadAiState / saveAiState                 version+fingerprint tagged cooldown persistence
+ *
  * Features:
  * - Default mode=bilingual embeds "original\ntranslated" directly in LyricsLine.words
  *   (downgrading SYLLABLE_SYNCED -> LINE_SYNCED and dropping syllables on rewritten lines)
@@ -116,7 +125,7 @@ const AI_STATE_STORE_KEY = "spotify_lyrics_ai_state_v1";
 // Bump SCRIPT_VERSION on every behavior change: stored AI cooldowns from an older script (or from a
 // different provider/model configuration) are ignored automatically, so updating the module never
 // leaves the user stuck on a stale cooldown unless they explicitly want to keep it.
-const SCRIPT_VERSION = "2026-12-27.7";
+const SCRIPT_VERSION = "2026-12-27.8";
 const AI_STATE_SCHEMA = 2;
 const AI_COOLDOWN_MS = 5 * 60 * 1000;
 const AI_OPENROUTER_429_COOLDOWN_MS = 60 * 1000;
@@ -2487,6 +2496,35 @@ function countDownstreamAvailableTiers(aiProviders, currentIndex, aiState, now) 
   return listDownstreamAvailableTiers(aiProviders, currentIndex, aiState, now).length;
 }
 
+function computeAiTierBudget(aiProviders, aiState, now, aiDeadline, aiConfig) {
+  const tierBudget = computeAiTierBudget(aiProviders, aiState, now, aiDeadline, aiConfig);
+  const activeTiers = tierBudget.activeTiers;
+  const tierReserveUnit = tierBudget.tierReserveUnit;
+  const minTierAttemptMs = tierBudget.minTierAttemptMs;
+  const explicitMode = tierBudget.explicitMode;
+  return {
+    initialAiBudget,
+    activeTiers,
+    baseTierReserve,
+    tierReserveUnit,
+    minTierAttemptMs,
+    explicitMode,
+  };
+}
+
+function computeDownstreamReserveMs(downstreamTypes, tierReserveUnit, explicitMode, activeTiers) {
+  let reserveMs = 0;
+  for (let d = 0; d < downstreamTypes.length; d++) {
+    let reserve = tierReserveUnit;
+    if (explicitMode && activeTiers <= 3 && downstreamTypes[d] === "grok") {
+      // Small explicit chain (e.g. aiOrder=vercel,grok): keep a realistic window for Grok.
+      reserve = Math.max(reserve, AI_GROK_FALLBACK_RESERVE_MS);
+    }
+    reserveMs += reserve;
+  }
+  return reserveMs;
+}
+
 function isProviderGroupFatalError(provider, status, msg) {
   if (!provider) return false;
   if (provider.type === "gemini") {
@@ -2512,6 +2550,23 @@ function isProviderGroupFatalError(provider, status, msg) {
     return status === 401 || status === 402 || status === 403;
   }
   return false;
+}
+
+function resolveAiFailurePolicy(provider, status, msg) {
+  if (isProviderGroupFatalError(provider, status, msg)) {
+    return { groupFatal: true, cooldownMs: AI_AUTH_COOLDOWN_MS };
+  }
+  const isDailyQuota =
+    status === 429 && /per[\s_-]*day|perday|daily|rpd|day[\s_-]*limit|free-models-per-day/i.test(msg || "");
+  let cooldownMs = AI_ERR_COOLDOWN_MS;
+  if (status === 401 || status === 402 || status === 403) {
+    cooldownMs = AI_AUTH_COOLDOWN_MS;
+  } else if (isDailyQuota) {
+    cooldownMs = AI_DAILY_COOLDOWN_MS;
+  } else if (status === 429) {
+    cooldownMs = provider && provider.type === "openrouter" ? AI_OPENROUTER_429_COOLDOWN_MS : AI_COOLDOWN_MS;
+  }
+  return { groupFatal: false, cooldownMs: cooldownMs };
 }
 
 function isAiCacheProviderAllowed(cachedBy, aiProviders) {
@@ -2592,7 +2647,15 @@ async function translateLinesWithAi(
     const exp = aiState.cooldowns[provider.name];
     if (typeof exp === "number" && exp > nowCheck) {
       const lastErr = aiState.errors && aiState.errors[provider.name];
-      failures.push(provider.name + ": cooldown" + (lastErr ? " (last error: " + lastErr + ")" : ""));
+      const retryInSec = Math.max(1, Math.ceil((exp - nowCheck) / 1000));
+      failures.push(
+        provider.name +
+          ": cooldown" +
+          (lastErr ? " (last error: " + lastErr + ")" : "") +
+          " [retry in " +
+          retryInSec +
+          "s]",
+      );
       continue;
     }
     if (aiDeadline - nowCheck < MIN_REMAINING_MS) {
@@ -2601,15 +2664,7 @@ async function translateLinesWithAi(
     }
     const downstreamTypes = listDownstreamAvailableTiers(aiProviders, i, aiState, nowCheck);
     const downstreamTiers = downstreamTypes.length;
-    let downstreamReserveMs = 0;
-    for (let d = 0; d < downstreamTiers; d++) {
-      let reserve = tierReserveUnit;
-      if (explicitMode && activeTiers <= 3 && downstreamTypes[d] === "grok") {
-        // Small explicit chain (e.g. aiOrder=vercel,grok): keep a realistic window for Grok.
-        reserve = Math.max(reserve, AI_GROK_FALLBACK_RESERVE_MS);
-      }
-      downstreamReserveMs += reserve;
-    }
+    const downstreamReserveMs = computeDownstreamReserveMs(downstreamTypes, tierReserveUnit, explicitMode, activeTiers);
     const tierDeadline =
       downstreamTiers > 0 ? Math.max(nowCheck, aiDeadline - downstreamReserveMs) : aiDeadline;
     if (downstreamTiers > 0 && tierDeadline - nowCheck < minTierAttemptMs) {
@@ -2663,7 +2718,8 @@ async function translateLinesWithAi(
       }
       if (!e || !e.noCooldown) {
         const status = e && e.status;
-        if (isProviderGroupFatalError(provider, status, msg)) {
+        const policy = resolveAiFailurePolicy(provider, status, msg);
+        if (policy.groupFatal) {
           const cdUntil = Date.now() + AI_AUTH_COOLDOWN_MS;
           for (let j = 0; j < aiProviders.length; j++) {
             if (aiProviders[j].type === provider.type) {
@@ -2673,19 +2729,7 @@ async function translateLinesWithAi(
           }
           skippedGroups[provider.type] = true;
         } else {
-          const isDailyQuota =
-            status === 429 && /per[\s_-]*day|perday|daily|rpd|day[\s_-]*limit|free-models-per-day/i.test(msg);
-          const cd =
-            status === 401 || status === 402 || status === 403
-              ? AI_AUTH_COOLDOWN_MS
-              : isDailyQuota
-                ? AI_DAILY_COOLDOWN_MS
-                : status === 429
-                  ? provider.type === "openrouter"
-                    ? AI_OPENROUTER_429_COOLDOWN_MS
-                    : AI_COOLDOWN_MS
-                  : AI_ERR_COOLDOWN_MS;
-          aiState.cooldowns[provider.name] = Date.now() + cd;
+          aiState.cooldowns[provider.name] = Date.now() + policy.cooldownMs;
           aiState.errors[provider.name] = msg.slice(0, 200);
         }
         saveAiState(aiState);

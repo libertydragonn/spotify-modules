@@ -39,4 +39,5 @@
 - **正版 Spotify Premium 通常不需啟用 `full` / `lite`**；兩套模組皆已內建真實 Premium 偵測並自動放行，避免覆寫 Spotify 9.2.x 新版原生功能（例如官方 `文A 翻譯`）。
 - 免費帳號啟用後建議重新登入 Spotify 以套用設定；音質無法設為「超高」。
 - 歌詞翻譯模組 `lyrics` **可與 `full` 或 `lite` 同時啟用（或單獨使用）**，不會互相衝突。
+- **相容性**：`full`／`lite` 以 **Spotify iOS 9.2.x** 的帳號屬性與 `bootstrap`／`customize` protobuf 結構為基準；Spotify 若更改欄位名稱或巢狀結構，移除廣告等功能可能失效，需更新腳本。已驗證版本與回報方式見 [相容性與已驗證版本](install.md#相容性與已驗證版本)。
 - 安全性與 MITM／URL 正則細節見 [安全性強化與建置](security.md)。

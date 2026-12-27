@@ -268,6 +268,24 @@ test("real premium account (type=premium & catalogue=premium) passes through unt
   assert.ok(rCust.logs.some((l) => /real premium account detected/.test(l)), rCust.logs.join("\n"));
 });
 
+test("truncated or malformed protobuf bodies pass through unchanged without throwing", () => {
+  const url = "https://spclient.wg.spotify.com/bootstrap/v1/bootstrap";
+  const malformed = [
+    Buffer.from([0x0f, 0x7f]), // unsupported wire type 7
+    Buffer.from([0x0a, 0x05, 0x41]), // length-delimited field shorter than declared
+    Buffer.from([0x08]), // truncated varint
+    Buffer.from(makeBootstrap()).subarray(0, 12), // truncated valid message
+  ];
+  for (const body of malformed) {
+    const { result, logs } = runProto({ url, body });
+    assert.deepStrictEqual({ ...result }, {});
+    assert.ok(
+      logs.some((l) => /pass-through/.test(l)),
+      "expected safe pass-through log, got: " + logs.join("\n"),
+    );
+  }
+});
+
 test("spotify-json.js anchors :443 stripping and platform query param replacement", () => {
   function runJson(url) {
     let result;

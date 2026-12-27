@@ -55,6 +55,9 @@
 | **[省電與效能](docs/performance.md)** | 發熱、耗電的排查順序與建議設定 |
 | **[安全性強化與建置](docs/security.md)** | 供應鏈與混淆移除、MITM 正則、Premium 保護、建置與測試 |
 
+> [!NOTE]
+> **相容性**：目前對照 **Spotify iOS 9.2.x**；`lyrics` 已於 Spotify 9.2.10（App 9.2.10.3040／iOS 27.3.1）實機日誌驗證。Spotify 後端更新可能造成欄位找不到或功能失效；遇到問題請先查看 [相容性與已驗證版本](docs/install.md#相容性與已驗證版本)，回報時附上 Spotify App 版本與日誌即可。
+
 ## 建置與測試
 
 零依賴，不需執行 `npm install`：

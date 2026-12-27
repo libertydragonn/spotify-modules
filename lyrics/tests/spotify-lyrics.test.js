@@ -4738,6 +4738,109 @@ async function runTests() {
     assert.ok(savedB["vercel:deepseek/deepseek-v4.1-flash-1214"] > startB + 5 * 60 * 1000);
   });
 
+  await test("edge cases: malformed protobuf/JSON pass through, exhausted strict AI budgets notify with retry times, and strictModel still reuses exact official zh-Hant", async () => {
+    const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "Edge case")] });
+
+    // Malformed protobuf bodies (invalid wire type, truncated field/varint, truncated valid message) must pass through safely.
+    const malformedBodies = [
+      Buffer.from([0x0f, 0x7f]),
+      Buffer.from([0x0a, 0x05, 0x41]),
+      Buffer.from([0x08]),
+      Buffer.from(song).subarray(0, 10),
+    ];
+    for (const badBody of malformedBodies) {
+      const rBad = await runScript({ body: badBody });
+      assert.strictEqual(rBad.requests.length, 0);
+      assert.deepStrictEqual({ ...rBad.result }, {});
+      assert.ok(
+        rBad.logs.some((l) => l.includes("pass-through")),
+        "malformed body should log pass-through: " + rBad.logs.join("\n"),
+      );
+    }
+
+    // Malformed JSON must also pass through (main() catch logs error, pass-through) without any request.
+    const rBadJson = await runScript({
+      headers: { "content-type": "application/json" },
+      body: '{"lyrics":{"lines":[{"words":"Hi"}' + "\n",
+    });
+    assert.strictEqual(rBadJson.requests.length, 0);
+    assert.deepStrictEqual({ ...rBadJson.result }, {});
+    assert.ok(
+      rBadJson.logs.some((l) => l.includes("pass-through")),
+      rBadJson.logs.join("\n"),
+    );
+
+    // strictModel with Vercel + Grok: when every AI provider times out, keep original lyrics, notify once,
+    // do not fall back to Google, and record both cooldowns with their last errors.
+    const timeoutArg = {
+      showModel: "true",
+      strictModel: "true",
+      cache: "false",
+      aiOrder: "vercel,grok",
+      vercelKey: "vck_EDGE_TIMEOUT",
+      vercelModel: "deepseek/deepseek-v4.1-flash-1214",
+      grokKey: "xai-EDGE_TIMEOUT",
+      grokModel: "grok-4.7",
+    };
+    const timeoutStore = {};
+    const rTimeout = await runScript({
+      loon: true,
+      store: timeoutStore,
+      body: song,
+      argument: timeoutArg,
+      translateHandler: (req) => {
+        assert.ok(req.provider === "vercel" || req.provider === "grok");
+        return new Error("request timeout");
+      },
+    });
+    assert.deepStrictEqual(rTimeout.requests.map((x) => x.provider), ["vercel", "grok"]);
+    assert.deepStrictEqual({ ...rTimeout.result }, {});
+    assert.strictEqual(rTimeout.notifications.length, 1);
+    assert.ok(rTimeout.notifications[0].includes("AI 翻譯失敗"), rTimeout.notifications[0]);
+    assert.ok(rTimeout.notifications[0].includes("request timeout"), rTimeout.notifications[0]);
+    assert.ok(!rTimeout.logs.some((l) => l.includes("AI fallback to Google")), rTimeout.logs.join("\n"));
+    const savedTimeout = JSON.parse(timeoutStore.spotify_lyrics_ai_state_v1);
+    assert.ok(savedTimeout.cooldowns["vercel:deepseek/deepseek-v4.1-flash-1214"] > Date.now());
+    assert.ok(savedTimeout.cooldowns["grok:grok-4.7"] > Date.now());
+    assert.ok(
+      rTimeout.logs.some((l) => l.includes("strictModel=on and AI failed") && l.includes("vercel:deepseek/deepseek-v4.1-flash-1214: request timeout")),
+      rTimeout.logs.join("\n"),
+    );
+
+    // Next request with the same config skips both cooled providers and reports retry seconds, with zero requests.
+    const rCooldownAgain = await runScript({
+      loon: true,
+      store: timeoutStore,
+      body: song,
+      argument: timeoutArg,
+      translateHandler: () => {
+        throw new Error("providers must not be called while cooled down");
+      },
+    });
+    assert.strictEqual(rCooldownAgain.requests.length, 0);
+    assert.deepStrictEqual({ ...rCooldownAgain.result }, {});
+    assert.ok(
+      rCooldownAgain.logs.some((l) => /cooldown \(last error: request timeout\) \[retry in \d+s\]/.test(l)),
+      rCooldownAgain.logs.join("\n"),
+    );
+
+    // strictModel still reuses an exact official zh-Hant alternative without calling AI or Google.
+    const officialSong = makeColorLyrics({
+      language: "en",
+      lines: [makeLine(0, "Hello")],
+      alternatives: [makeAlternative("zh-Hant", ["官方繁體"])],
+    });
+    const rOfficial = await runScript({
+      body: officialSong,
+      argument: { strictModel: "true", cache: "false", geminiKey: "AIzaEDGE_OFFICIAL", geminiModel: "gemini-helium" },
+      translateHandler: () => {
+        throw new Error("AI must not be called when exact official zh-Hant is available");
+      },
+    });
+    assert.strictEqual(rOfficial.requests.length, 0);
+    assert.strictEqual(decodeColorLyrics(Buffer.from(rOfficial.result.body)).lines[0].words, "Hello\n官方繁體");
+  });
+
   await test("skips redundant persistentStore writes on unchanged state and retains 20 songs under 48-entry / 7-day cache", async () => {
     const baseNow = 1_700_000_000_000;
     const futureCd = baseNow + 10 * 60 * 1000;
