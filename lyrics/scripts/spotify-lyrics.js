@@ -21,10 +21,10 @@
  *     7. Free Google Translate fallback: android-at POST -> ios-it -> dict-chrome-ex -> gtx
  * - Model selection is strict per provider: setting geminiModel/deepseekModel/grokModel/vercelModel/
  *   openrouterModel/cfModel replaces that provider's default fallback list (no weaker same-provider models
- *   are appended). Optional strictModel=true uses ONLY explicitly selected models, skips providers that
- *   have no explicit model, skips Google simple->traditional official-alt conversion and the final Google
- *   Translate fallback, passing through original lyrics on failure. AI cache entries produced by models
- *   outside the current explicit selection are ignored.
+ *   are appended) and disables the final Google Translate fallback plus Google conversion of official
+ *   zh-Hans alternatives (exact official zh-Hant alternatives are still reused). Optional
+ *   strictModel=true additionally uses ONLY explicitly selected models and skips providers without one.
+ *   AI cache entries whose provider is not in the current model list are always ignored.
  * - AI cooldown state persists the last sanitized failure reason so later songs log
  *   "cooldown (last error: ...)" instead of a bare "cooldown". One-shot resetAi clears AI cooldowns and
  *   last errors without touching the translation cache, keys, or provider preference.
@@ -1378,8 +1378,18 @@ function notifyLyricsCacheCleared(count) {
       $notification.post(
         "Spotify 歌詞翻譯",
         count > 0 ? "已清除 " + count + " 筆翻譯快取" : "翻譯快取已是空的",
-        "下一首外語歌將重新翻譯並寫入新快取。",
+        "腳本快取已清；若舊歌仍顯示舊譯文，請播一首沒聽過的外語歌，或到 Spotify 設定 → 儲存空間 → 清除快取。",
       );
+    }
+  } catch (e) {}
+}
+
+function notifyAiFailure(reason) {
+  try {
+    if (typeof $notification !== "undefined" && $notification && typeof $notification.post === "function") {
+      let text = String(reason || "未知錯誤").replace(/\s+/g, " ").trim();
+      if (text.length > 120) text = text.slice(0, 120);
+      $notification.post("Spotify 歌詞翻譯", "AI 翻譯失敗，已保留原文", text);
     }
   } catch (e) {}
 }
@@ -2343,15 +2353,12 @@ async function translateLinesWithAi(
   );
   const cached = useCache ? readLyricsCache(aiCacheKey, uniqueLines, now) : null;
   if (cached) {
-    let cacheProviderAllowed = true;
-    if (aiConfig && aiConfig.hasExplicitModel) {
-      cacheProviderAllowed = false;
-      if (Array.isArray(aiProviders)) {
-        for (let i = 0; i < aiProviders.length; i++) {
-          if (aiProviders[i].name === cached.by) {
-            cacheProviderAllowed = true;
-            break;
-          }
+    let cacheProviderAllowed = false;
+    if (Array.isArray(aiProviders)) {
+      for (let i = 0; i < aiProviders.length; i++) {
+        if (aiProviders[i].name === cached.by) {
+          cacheProviderAllowed = true;
+          break;
         }
       }
     }
@@ -2361,7 +2368,7 @@ async function translateLinesWithAi(
     console.log(
       "spotify-lyrics: ignoring cached AI translation by " +
         (cached.by || "unknown") +
-        " (explicit model selection excludes it)",
+        " (not in current model list)",
     );
   }
 
@@ -2501,6 +2508,7 @@ async function resolveTranslatedLines(
 ) {
   const targetCanonical = canonicalLang(targetLang);
   const strictModel = Boolean(aiConfig && aiConfig.strictModel);
+  const noGoogleFallback = strictModel || Boolean(aiConfig && aiConfig.hasExplicitModel);
   const altLanguages = (Array.isArray(alternatives) ? alternatives : []).map(function (alt) {
     return alt && alt.language ? String(alt.language) : "";
   });
@@ -2539,12 +2547,16 @@ async function resolveTranslatedLines(
   // Step B (both modes): convert official opposite Chinese script (e.g. zh-Hans -> zh-TW) when available.
   const opp = oppositeChineseSpec(targetCanonical);
   const oppAlt = opp ? findUsableAlternative(alternatives, opp.canonical, originalLines) : null;
-  if (oppAlt && strictModel) {
+  if (oppAlt && noGoogleFallback) {
     console.log(
-      "spotify-lyrics: strictModel=on, skipping Google conversion of official " + opp.label + " alternative",
+      "spotify-lyrics: " +
+        (strictModel ? "strictModel=on" : "explicit model selected") +
+        ", skipping Google conversion of official " +
+        opp.label +
+        " alternative",
     );
   }
-  if (oppAlt && !strictModel) {
+  if (oppAlt && !noGoogleFallback) {
     const oppUnique = collectUniqueLines(oppAlt.lines);
     if (oppUnique.length > 0 && canTranslateAny(oppUnique)) {
       try {
@@ -2610,21 +2622,28 @@ async function resolveTranslatedLines(
           sourceNote: "",
         };
       }
-      if (strictModel) {
+      if (noGoogleFallback) {
         console.log(
-          "spotify-lyrics: strictModel=on and AI output was unchanged; keeping original lyrics (no Google Translate fallback)",
+          "spotify-lyrics: " +
+            (strictModel ? "strictModel=on" : "explicit model selected") +
+            " and AI output was unchanged; keeping original lyrics (no Google Translate fallback)",
         );
-        return { skip: true, reason: "strictModel: AI output unchanged, no fallback" };
+        notifyAiFailure("AI 回傳未翻譯內容");
+        return { skip: true, reason: "explicit model: AI output unchanged, no fallback" };
       }
       console.log("spotify-lyrics: AI fallback to Google Translate (unchanged output)");
     } catch (e) {
-      if (strictModel) {
+      if (noGoogleFallback) {
+        const safeMsg = sanitizeLogText(e && e.message ? e.message : e, aiConfig);
         console.log(
-          "spotify-lyrics: strictModel=on and AI failed; keeping original lyrics (no Google Translate fallback) (" +
-            sanitizeLogText(e && e.message ? e.message : e, aiConfig) +
+          "spotify-lyrics: " +
+            (strictModel ? "strictModel=on" : "explicit model selected") +
+            " and AI failed; keeping original lyrics (no Google Translate fallback) (" +
+            safeMsg +
             ")",
         );
-        return { skip: true, reason: "strictModel: AI failed, no fallback" };
+        notifyAiFailure(safeMsg);
+        return { skip: true, reason: "explicit model: AI failed, no fallback" };
       }
       console.log(
         "spotify-lyrics: AI fallback to Google Translate (" +
@@ -2634,11 +2653,14 @@ async function resolveTranslatedLines(
     }
   }
 
-  if (strictModel) {
+  if (noGoogleFallback) {
     console.log(
-      "spotify-lyrics: strictModel=on but no allowed AI provider is available; keeping original lyrics (no Google Translate fallback)",
+      "spotify-lyrics: " +
+        (strictModel ? "strictModel=on" : "explicit model selected") +
+        " but no allowed AI provider is available; keeping original lyrics (no Google Translate fallback)",
     );
-    return { skip: true, reason: "strictModel: no AI provider available, no fallback" };
+    notifyAiFailure("沒有可用的指定模型（請檢查 Key 與 use* 開關）");
+    return { skip: true, reason: "explicit model: no AI provider available, no fallback" };
   }
 
   const translated = await translateLines(unique, sourceLang, googleLang, deadline, cacheEnabled);
