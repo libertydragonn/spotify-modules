@@ -85,12 +85,13 @@ const LANG_RE = /^[a-z]{2,3}(?:-[A-Za-z]{2,4}){0,2}$/;
 const MAX_TOTAL_MS = 3200;
 const MAX_REQ_MS = 1800;
 const AI_TOTAL_MS = 14500;
+const AI_EXPLICIT_TOTAL_MS = 17000;
 const AI_GOOGLE_RESERVE_MS = 2000;
 const AI_HEAVY_GEMINI_REQ_MS = 4000;
 const AI_REQ_MS = 5000;
 const AI_EXTENDED_REQ_MS = 7000;
-const AI_GROK_REQ_MS = 12000;
-const AI_CF_REQ_MS = 12000;
+const AI_GROK_REQ_MS = 15000;
+const AI_CF_REQ_MS = 15000;
 const AI_TIER_RESERVE_MS = 2500;
 const AI_TIER_RESERVE_4_MS = 2000;
 const AI_TIER_RESERVE_6_MS = 1600;
@@ -2848,7 +2849,9 @@ async function main() {
   lastAiConfig = aiConfig;
   const aiProviders = buildAiProviders(aiConfig);
   const aiWarnings = collectAiConfigWarnings(aiConfig);
-  const deadline = started + (aiProviders.length > 0 ? AI_TOTAL_MS : MAX_TOTAL_MS);
+  const noGoogleFallback = Boolean(aiConfig.strictModel || aiConfig.hasExplicitModel);
+  const deadline =
+    started + (aiProviders.length > 0 ? (noGoogleFallback ? AI_EXPLICIT_TOTAL_MS : AI_TOTAL_MS) : MAX_TOTAL_MS);
   const spotifyLang = spotifyLanguageCode(targetLang);
   const googleLang = googleLanguageCode(targetLang);
 

@@ -2572,7 +2572,7 @@ async function runTests() {
     assert.strictEqual(store.spotify_lyrics_ai_state_v1, "");
     assert.strictEqual(store.spotify_lyrics_reset_ai_state_v1, "true");
 
-    // Cloudflare gets a full 10s single-provider request budget instead of the old 5s cap.
+    // Auto mode: single-provider Cloudflare is bounded by the 12.5s AI deadline (min of 15s cap and 12.5s remaining).
     const cfSong = makeColorLyrics({ language: "en", lines: [makeLine(0, "Cloudflare slow")] });
     let cfTimeout = null;
     const cfRes = await runScript({
@@ -2589,7 +2589,7 @@ async function runTests() {
         };
       },
     });
-    assert.strictEqual(cfTimeout, 12000);
+    assert.ok(cfTimeout >= 12400 && cfTimeout <= 12500, "expected ~12500ms, got " + cfTimeout);
     assert.deepStrictEqual(cfRes.requests.map((r) => r.provider), ["cloudflare"]);
     assert.strictEqual(
       decodeColorLyrics(Buffer.from(cfRes.result.body)).lines[0].words,
@@ -3445,7 +3445,7 @@ async function runTests() {
       argument: { showModel: "true", grokKey: "xai-SINGLE", grokModel: "grok-4.7" },
       translateHandler: (req) => {
         if (req.provider === "grok") {
-          assert.strictEqual(req.timeout, 12000);
+          assert.ok(req.timeout >= 14900 && req.timeout <= 15000, "expected ~15000ms, got " + req.timeout);
           assert.strictEqual(JSON.parse(req.body).model, "grok-4.7");
           return { status: 429, body: JSON.stringify({ error: { message: "busy" } }) };
         }
@@ -3624,7 +3624,7 @@ async function runTests() {
       },
       translateHandler: (req) => {
         assert.strictEqual(req.provider, "cloudflare");
-        assert.strictEqual(req.timeout, 12000);
+        assert.ok(req.timeout >= 14900 && req.timeout <= 15000, "expected ~15000ms, got " + req.timeout);
         assert.strictEqual(JSON.parse(req.body).model, "@cf/meta/llama-3.3-70b-instruct-fp8-fast");
         return {
           status: 200,
