@@ -13,7 +13,7 @@
  *   its saved key; falls back seamlessly to free Google Translate whenever unconfigured, disabled,
  *   rate-limited, blocked, invalid, or timed out):
  *     1. Google Gemini (useGemini + geminiKey): gemini-helium -> gemini-4-hydrogen -> gemini-3.5-flash-lite -> gemini-3.1-flash-lite (LOW thinking on gemini-4-*, MINIMAL on helium/3.*)
- *     2. Vercel AI Gateway (useVercel + vercelKey, optional vercelModel): cheap Free-Tier priority google/gemini-2.5-flash-lite -> openai/gpt-5-nano -> openai/gpt-4.1-nano via https://ai-gateway.vercel.sh/v1/chat/completions
+ *     2. Vercel AI Gateway (useVercel + vercelKey, optional vercelModel): quality-first affordable Free-Tier priority deepseek/deepseek-v4.1-flash-1214 -> google/gemini-2.5-flash-lite -> openai/gpt-5-nano -> openai/gpt-4.1-nano via https://ai-gateway.vercel.sh/v1/chat/completions
  *     3. OpenRouter free (useOpenrouter + openrouterKey): openrouter/free
  *     4. Cloudflare Workers AI free (useCloudflare + cfAccountId + cfToken): @cf/meta/llama-3.3-70b-instruct-fp8-fast
  *     5. Free Google Translate fallback: android-at POST -> ios-it -> dict-chrome-ex -> gtx
@@ -71,6 +71,7 @@ const AI_TOTAL_MS = 14500;
 const AI_GOOGLE_RESERVE_MS = 2000;
 const AI_HEAVY_GEMINI_REQ_MS = 4000;
 const AI_REQ_MS = 5000;
+const AI_DEEPSEEK_REQ_MS = 7000;
 const AI_TIER_RESERVE_MS = 2500;
 const AI_MIN_TIER_ATTEMPT_MS = 1200;
 const HEDGE_DELAY_MS = 450;
@@ -87,6 +88,7 @@ const AI_MAX_LINES = 120;
 const AI_MAX_CHARS = 6000;
 const DEFAULT_GEMINI_MODELS = ["gemini-helium", "gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
 const DEFAULT_VERCEL_MODELS = [
+  "deepseek/deepseek-v4.1-flash-1214",
   "google/gemini-2.5-flash-lite",
   "openai/gpt-5-nano",
   "openai/gpt-4.1-nano",
@@ -741,7 +743,7 @@ function collectAiConfigWarnings(aiConfig) {
     EXPENSIVE_VERCEL_MODEL_RE.test(aiConfig.vercelModel)
   ) {
     warnings.push(
-      "vercelModel " + aiConfig.vercelModel + " is high-cost (leave blank/none for cheap Free-Tier defaults)",
+      "vercelModel " + aiConfig.vercelModel + " is high-cost (leave blank/none for affordable Free-Tier defaults)",
     );
   }
   if (!aiConfig || aiConfig.useCloudflare !== false) {
@@ -1861,7 +1863,11 @@ function isHeavyGeminiModel(provider) {
 }
 
 function getAiRequestTimeoutMs(provider) {
-  return isHeavyGeminiModel(provider) ? AI_HEAVY_GEMINI_REQ_MS : AI_REQ_MS;
+  if (isHeavyGeminiModel(provider)) return AI_HEAVY_GEMINI_REQ_MS;
+  if (provider && provider.type === "vercel" && /^deepseek\/deepseek-v4\.1-flash(?:$|-)/i.test(provider.model || "")) {
+    return AI_DEEPSEEK_REQ_MS;
+  }
+  return AI_REQ_MS;
 }
 
 async function runAiChunk(provider, chunk, sourceLang, targetLang, aiConfig, aiDeadline) {
@@ -2409,6 +2415,7 @@ function formatModelBadge(providerName, cachedBy, sourceNote) {
   else if (eff === "gemini:gemini-3.5-flash-lite") label = "Gemini 3.5 Flash-Lite";
   else if (eff === "gemini:gemini-3.1-flash-lite") label = "Gemini 3.1 Flash-Lite";
   else if (eff.indexOf("gemini:") === 0) label = "Gemini " + eff.slice(7);
+  else if (eff === "vercel:deepseek/deepseek-v4.1-flash-1214") label = "Vercel DeepSeek V4.1 Flash";
   else if (eff === "vercel:google/gemini-2.5-flash-lite") label = "Vercel Gemini 2.5 Lite";
   else if (eff === "vercel:openai/gpt-5-nano") label = "Vercel GPT-5 Nano";
   else if (eff === "vercel:openai/gpt-4.1-nano") label = "Vercel GPT-4.1 Nano";
