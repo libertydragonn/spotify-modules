@@ -1,0 +1,39 @@
+# full / lite 模組說明
+
+[← 返回 README](../README.md) · 訂閱連結請見 [README 快速訂閱](../README.md#快速訂閱)
+
+## full 完整去廣告版
+
+基於 [`devchristian1337/loon-plugins`](https://github.com/devchristian1337/loon-plugins)。
+
+包含播放、首頁、搜尋、捲動廣告移除、新版 Spotify 設定端點支援（9.1.98+），以及可選的 Podcast 推薦隱藏。免費帳號會自動保留伺服器下發的 `lyrics`／`translation` 新版旗標；正版 Premium 帳號則自動放行。
+
+| 用戶端 | 訂閱連結 |
+| :--- | :--- |
+| Surge / Shadowrocket (`.module`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/full/spotify-vip.module` |
+| Loon (`.lpx`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/full/spotify-vip.lpx` |
+
+### 參數
+
+- `hide_podcast_recs`（Boolean，預設 `false`）：設為 `true` 可隱藏 Podcast 推薦。
+
+## lite 輕量版
+
+基於 [`app2smile/rules`](https://github.com/app2smile/rules)。
+
+僅修改帳號屬性並修正歌手／專輯清單展示，腳本體積小、零壓縮與零外部依賴；偵測到真實 Premium 帳號時自動放行。
+
+| 用戶端 | 訂閱連結 |
+| :--- | :--- |
+| Surge / Shadowrocket (`.module`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lite/spotify.module` |
+| Loon (`.plugin`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lite/spotify.plugin` |
+| Quantumult X (`.conf`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lite/spotify.conf` |
+| Stash (`.stoverride`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lite/spotify.stoverride` |
+
+## 共同注意事項
+
+- `full` 與 `lite` 會攔截相同的 `bootstrap` 與 `customize` 端點，**請擇一啟用，勿同時開啟**。
+- **正版 Spotify Premium 通常不需啟用 `full` / `lite`**；兩套模組皆已內建真實 Premium 偵測並自動放行，避免覆寫 Spotify 9.2.x 新版原生功能（例如官方 `文A 翻譯`）。
+- 免費帳號啟用後建議重新登入 Spotify 以套用設定；音質無法設為「超高」。
+- 歌詞翻譯模組 `lyrics` **可與 `full` 或 `lite` 同時啟用（或單獨使用）**，不會互相衝突。
+- 安全性與 MITM／URL 正則細節見 [安全性強化與建置](security.md)。

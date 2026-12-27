@@ -1,0 +1,127 @@
+# lyrics 設定與排查
+
+[← 歌詞翻譯總覽](lyrics.md) · [AI 供應商與模型](lyrics-providers.md) · [返回 README](../README.md)
+
+## 目錄
+
+- [設定方式](#設定方式)
+- [clearCache（一鍵清除已翻譯歌詞快取）](#clearcache一鍵清除已翻譯歌詞快取)
+- [resetAi（重置 AI 冷卻狀態）](#resetai重置-ai-冷卻狀態)
+- [排查未觸發或仍是舊譯文](#排查未觸發或仍是舊譯文)
+- [常見問題](#常見問題)
+
+## 設定方式
+
+### Shadowrocket / Surge（推薦，更新模組不會遺失 Key）
+
+打開 `配置` → `模組` → 點擊 `Spotify 歌詞翻譯（Google / AI）` → **`編輯參數`**：
+
+- 在 `geminiKey`、`deepseekKey`、`grokKey`、`vercelKey`、`openrouterKey`、`cfAccountId`、`cfToken` 欄位，將預設的 `none` **直接取代為純金鑰**（**不要**加 `{{{ }}}`、不要加引號、不要有前後空白；不用的欄位保持 `none` 或留空）。
+- 模型欄位 `geminiModel`、`deepseekModel`、`grokModel`、`vercelModel`、`openrouterModel`、`cfModel`：填了就會「只使用該模型」，留空／`none` 才走自動備援鏈（OpenRouter 例外：留空或填 `google/gemma-4-26b-a4b-it:free` 會走免費接替鏈）。
+- `strictModel` 預設 `false`；設 `true` 且至少填一個模型欄位時，只允許指定模型（詳見 [歌詞翻譯總覽](lyrics.md#只使用指定模型與-strictmodel)）。
+- 保持 `[Script]` 裡原本的 `{{{...}}}` 原樣不動，軟體執行時會自動代入（儲存於本地 `.meta`）。因 `.module` 僅支援文字參數列（無原生開關元件），想暫停某供應商時，只需把對應的 `useGemini` / `useDeepseek` / `useGrok` / `useVercel` / `useOpenrouter` / `useCloudflare` 改為 `false`，即可保留原本金鑰。
+- `showModel=true`（預設）會於每首歌**第一句譯文尾端**即時加上模型標籤，例如 `〔Gemini Helium〕`、`〔Gemini 4 Hydrogen〕`、`〔Gemini 3.5 Flash-Lite〕`、`〔Gemini 3.1 Flash-Lite〕`、`〔DeepSeek V4.1 Flash〕`、`〔Grok 4.3〕`、`〔Vercel DeepSeek V4.1 Flash〕`、`〔Vercel Gemini 2.5 Lite〕`、`〔Vercel GPT-5 Nano〕`、`〔Vercel GPT-4.1 Nano〕`、`〔OpenRouter Gemma 4 26B〕`／`〔OpenRouter Nemotron Lightning〕`／`〔OpenRouter Gemma 4 31B〕`、`〔Cloudflare Llama 3.3〕`、`〔Google 翻譯〕`；命中快取會多顯示 `·快取`。想隱藏可設為 `false`。
+- `cache=true`（預設）會在本機保留 7 天翻譯快取；改為 `false` 會完全不讀寫腳本翻譯快取（AI 與 Google 皆不使用），並在下次觸發時**自動清空 `spotify_lyrics_cache_v1`**（註：已在 Spotify 畫面開過的歌仍需到 Spotify `設定 → 儲存空間 → 清除快取` 才會重抓）。只想清一次而保留快取，請用下方 [clearCache](#clearcache一鍵清除已翻譯歌詞快取)。
+- 更新模組或修改參數後，請在模組上點**`更新`**，並重新點選目前設定的**`使用配置`**（或重開 VPN 隧道）確保最新 MITM 主機與參數生效。
+
+### 手動編輯 `[Script]` 純文本（不推薦，更新模組會覆蓋）
+
+必須將整個 `{{{...}}}` **連同三個大括號一起替換成純金鑰**（並保留外層雙引號）。若誤包 `{{{ }}}`，腳本會判定為未填寫的佔位符而直接忽略：
+
+- ✅ 正確：`argument="lang=zh-TW&mode=bilingual&showModel=true&cache=true&clearCache=false&resetAi=false&strictModel=false&useGemini=true&geminiKey=AIzaSy你的Key&geminiModel=none&useDeepseek=true&deepseekKey=sk-ds你的Key&deepseekModel=none&useGrok=true&grokKey=xai-你的Key&grokModel=none&useVercel=true&vercelKey=vck_你的Key&vercelModel=none&useOpenrouter=true&openrouterKey=sk-or-v1-你的Key&openrouterModel=none&useCloudflare=true&cfAccountId=none&cfToken=none&cfModel=none"`
+- ❌ 錯誤：`argument="lang=zh-TW&mode=bilingual&showModel=true&cache=true&useGemini=true&geminiKey={{{AIzaSy你的Key}}}&..."`
+
+### Loon / Stash / Quantumult X
+
+- **Loon**：外掛參數使用**原生 iOS 開關按鈕（`switch`）**管理 `showModel`、`cache`、`clearCache`、`resetAi`、`strictModel`、`useGemini`、`useDeepseek`、`useGrok`、`useVercel`、`useOpenrouter`、`useCloudflare`（可一鍵切換而不清空 Key），並支援填入 `geminiKey`、`deepseekKey`、`grokKey`、`vercelKey`、`openrouterKey` 等，以及選填的 `geminiModel`、`deepseekModel`、`grokModel`、`vercelModel`、`openrouterModel`、`cfModel`。
+- **Stash**：直接在 `argument` 調整。
+- **Quantumult X**：請在 `$prefs` 寫入對應鍵名：
+  - 金鑰：`spotify_lyrics_gemini_key`、`spotify_lyrics_deepseek_key`、`spotify_lyrics_grok_key`、`spotify_lyrics_vercel_key`、`spotify_lyrics_openrouter_key`、`spotify_lyrics_cf_account_id`、`spotify_lyrics_cf_token`。
+  - 模型：`spotify_lyrics_gemini_model`、`spotify_lyrics_deepseek_model`、`spotify_lyrics_grok_model`、`spotify_lyrics_vercel_model`、`spotify_lyrics_openrouter_model`、`spotify_lyrics_cf_model`。
+  - 獨立開關：`spotify_lyrics_use_gemini`、`spotify_lyrics_use_deepseek`、`spotify_lyrics_use_grok`、`spotify_lyrics_use_vercel`、`spotify_lyrics_use_openrouter`、`spotify_lyrics_use_cloudflare`。
+  - 其他選填：`spotify_lyrics_show_model`、`spotify_lyrics_cache`、`spotify_lyrics_clear_cache`、`spotify_lyrics_reset_ai`、`spotify_lyrics_strict_model`。
+
+## clearCache（一鍵清除已翻譯歌詞快取）
+
+一次性動作，**不關閉快取、不清 Key**。
+
+- **Loon（原生開關，一鍵）**：打開歌詞外掛 → 把 **`Clear lyric cache once`** 開關打開。下一次歌詞請求會先清空 `spotify_lyrics_cache_v1`，該次請求立即重新翻譯並寫回新快取；之後即使開關留在開啟狀態也只清一次，快取照常運作。要再清一次：把開關關掉，播任意一首外語歌讓腳本看到關閉狀態後，再打開。
+- **Surge / Shadowrocket**：模組 →「編輯參數」把 `clearCache` 由 `false` 改成 `true`，或直接填新的任意字串（例如 `clear2`）。下次歌詞請求會清除一次並保持快取開啟；要再清一次可填另一個新字串，或改回 `false` 並播一首歌後再設 `true`。
+- **Stash**：把 `argument` 的 `clearCache` 改為 `true`（或新的任意字串），規則同 Surge。
+- **Quantumult X**：在 `$prefs` 設 `spotify_lyrics_clear_cache=true`（或任何非 `false` 的新字串）；要再清一次請改為另一個新字串，或先設 `false` 並播一首歌後再設 `true`。
+- **行為**：清除成功會顯示通知「已清除 N 筆翻譯快取」，日誌顯示 `clearCache one-shot cleared N cached translation(s)`。只會清腳本自己的 `spotify_lyrics_cache_v1`（AI 與 Google 譯文共用），**不會**重置 AI 冷卻／供應商偏好，也**不會**清 Spotify App 自己的歌詞快取。
+- **若歌曲已在 Spotify 內快取**，仍需播一首新的外語歌，或到 Spotify `設定 → 儲存空間 → 清除快取` 讓 Spotify 重新請求歌詞。判斷方法見 [排查未觸發或仍是舊譯文](#排查未觸發或仍是舊譯文)。
+
+## resetAi（重置 AI 冷卻狀態）
+
+一次性動作，**不清翻譯快取、不動 Key**。
+
+- 當某供應商被標記 `cooldown`（失敗、限流、逾時、401／402／403 等）時，插件會把最後錯誤原因保存在 `spotify_lyrics_ai_state_v1`（金鑰已遮罩）；下一首的日誌會顯示 `xxx: cooldown (last error: HTTP ...)`，可直接看出是金鑰、權限、額度、逾時還是網路問題。
+- **自動失效**：冷卻狀態會標記 script 版本（`SCRIPT_VERSION`）與目前供應商／模型設定的指紋。**更新 script 或更改供應商／模型／`strictModel` 設定後，舊冷卻會自動忽略**，下一首直接重試，不需要手動 reset。
+- **同一設定下想立刻重試**：
+  - **Loon**：打開 `Reset AI cooldowns once` 開關。
+  - **Surge／Shadowrocket**：把 `resetAi` 由 `false` 改為 `true`（或新字串）。
+  - **Stash**：`argument` 設 `resetAi=true`。
+  - **Quantumult X**：`$prefs` 設 `spotify_lyrics_reset_ai=true`。
+- 下一次歌詞請求會先清除 AI 冷卻狀態再重試所選模型；日誌顯示 `resetAi one-shot cleared AI cooldown state`，並通知「已重置 AI 冷卻狀態」。
+- 重複使用規則同 `clearCache`（Loon 關掉後播一首歌再開；其他可換新字串或 `false`→`true`）。
+- 只清 AI 冷卻／錯誤狀態，不清 `spotify_lyrics_cache_v1` 翻譯快取、不清 Key、不改供應商偏好。
+
+## 排查未觸發或仍是舊譯文
+
+### 第一步：確認 Spotify 有沒有重新請求歌詞
+
+**務必開啟一首「從未看過歌詞的全新外語歌」**（或先到 Spotify `設定 → 儲存空間 → 清除快取` 後重啟 Spotify），因為 Spotify 會把開過的歌詞快取在本機，重開同一首歌**不會**發出 `/color-lyrics/` 請求，腳本也不會被觸發。
+
+**判斷是哪一層快取**：看日誌有沒有當次的 `spotify-lyrics: format=...` 與 `ai=[...]`。
+
+- **有** → 是插件在翻譯，可看 `ai=[...]` 與 `via ...` 確認用了哪個模型。
+- **完全沒有** → Spotify 沒發請求，是 **Spotify App 快取**；請播一首從未聽過的外語歌，或清 Spotify 快取後重開。`clearCache` 的通知也會提醒這件事。
+
+### 畫面即時檢視
+
+開啟 `showModel=true`（預設開啟）後，第一句譯文尾端會直接顯示模型標籤；命中快取會顯示 `·快取`，免翻日誌就能確認目前是哪個模型翻譯。
+
+### 日誌判讀（`spotify-lyrics:` 開頭）
+
+- `ai=[gemini:gemini-helium,...]` ＝ **已成功讀到 Key**；若顯示 `ai=none` ＝ **未讀到有效 Key**（檢查對應 `use*` 是否設為 `false`，以及下一行是否有 `config warning:` 提示誤包 `{{{ }}}`、含空白或 `cfAccountId` 缺漏／格式錯誤）。
+- `via gemini:gemini-helium`（或 `gemini-4-hydrogen` / `gemini-3.5-flash-lite` / `gemini-3.1-flash-lite` / `deepseek:deepseek-flash` / `grok:grok-4.3` / `vercel:...` / `openrouter:...` / `cloudflare:...`）＝ **AI 已成功生效**。
+- `AI fallback to Google Translate (...)` ＝ **自動模式下已呼叫 AI 但失敗降級**，括號內會顯示實際 HTTP 錯誤原因（例如地區不支援、金鑰無效或配額已滿，且已自動遮罩金鑰）。
+- `explicit model selected and AI failed; keeping original lyrics ...` ＝ **你指定了模型但該模型失敗**，這次保留原文、沒有退回 Google 翻譯；同時會彈出「AI 翻譯失敗，已保留原文」通知顯示遮罩後的錯誤原因。
+- `xxx: cooldown (last error: ...)` ＝ 該供應商在冷卻中、本次直接跳過；括號內是上次失敗原因（金鑰已遮罩）。OpenRouter 上游 429（每次請求）冷卻 **60 秒**，OpenRouter 每日免費額度用完或其他供應商一般 429 冷卻 5 分鐘，每日配額（`free-models-per-day` 等）冷卻 60 分鐘；可用 `resetAi` 立即重置重試或等冷卻到期。
+- `ignoring AI cooldowns from previous script/config (legacy -> 版本)` 或 `(config changed)` ＝ **舊版 script 或舊設定留下的冷卻已自動失效**，本次會重新嘗試供應商；更新模組或更改供應商／模型／`strictModel` 後不需要再手動清冷卻。
+- 每行摘要最後的 `ver=2026-12-27.6` ＝ **目前實際執行的 script 版本**；若日誌沒有 `ver=` 或版本較舊，代表 Loon 還在使用舊快取，請重啟 Loon 或等 script 更新後再試。
+- `HTTP 400: 'models' array must have 3 items or fewer.` ＝ OpenRouter 的 `models` 備援陣列最多 3 個模型；`2026-12-27.6` 起免費鏈已縮為 3 個（主模型在內），若仍看到此錯誤代表 script 尚未更新到 `2026-12-27.6`。
+- `resetAi one-shot cleared AI cooldown state` ＝ **`resetAi` 已觸發**，AI 冷卻狀態已清除，本次請求會重新嘗試所選模型。
+- `clearCache one-shot cleared N cached translation(s)` ＝ **`clearCache` 已觸發**，本次請求前已清空 N 筆腳本翻譯快取並重新翻譯（`N=0` 表示原本沒有快取）。
+- `strictModel=on and AI failed; keeping original lyrics ...` ＝ **`strictModel=true` 已生效且指定模型失敗**，這次直接保留原文、沒有退回其他供應商或 Google 翻譯。
+- `ignoring cached AI translation by ... (explicit model selection excludes it)` ＝ **指定模型後忽略了其他模型的舊 AI 快取**，改用目前指定的模型重新翻譯。
+- `OpenRouter free fallback served by ... (primary ...)` ＝ **OpenRouter 主免費模型失敗（常見為上游 429），已由免費接替鏈中的下一個模型成功回答**；標籤與快取會記錄實際回答的模型（例如 `〔OpenRouter Nemotron Lightning〕`）。
+- `HTTP 429: Provider returned error [Google AI Studio, rate_limit_exceeded, ...]` ＝ **OpenRouter 上游免費模型被限流**（不是金鑰錯誤）；中括號會標出是哪家上游與錯誤類型。OpenRouter 免費額度為每分鐘 20 次、每日 50 次（儲值 \$10 後每日 1,000 次；每日 00:00 UTC 重置）；若是帳號免費額度用完，所有 `:free` 模型都會 429，需等重置或改用付費模型（例如 `openrouterModel=deepseek/deepseek-v4.1-flash-1214`，需 OpenRouter 餘額）。
+
+## 常見問題
+
+### 為什麼更新模型後，某首歌還是顯示舊的 Google／低階模型翻譯？
+
+有兩層快取：腳本快取（可用 `clearCache` 清）與 **Spotify App 自己的歌詞快取**。若播歌後完全沒有新的 `spotify-lyrics:` 記錄，就是 Spotify 沒重新請求，腳本沒有被觸發；請播一首新的外語歌或清 Spotify 快取。
+
+### 為什麼指定了模型，卻變成保留原文、沒有翻譯？
+
+指定任何 `*Model` 或 `strictModel=true` 後，失敗時不會退回 Google 翻譯；請看「AI 翻譯失敗，已保留原文」通知或日誌中的 HTTP 原因。如果是舊版留下的冷卻，更新 script 或改設定後會自動失效；同設定下可用 `resetAi`。各錯誤與冷卻時間見 [AI 供應商與模型](lyrics-providers.md#逾時預算與冷卻)。
+
+### 只想測試某一個供應商，要刪掉其他 Key 嗎？
+
+不用。把其他供應商的 `use*=false` 即可（Loon 直接關閉開關；Surge／Shadowrocket 改參數；QX 改 `$prefs`）。不想用 OpenRouter 的免費鏈備援時，可設 `useOpenrouter=false`／`useCloudflare=false` 或留空其 Key。
+
+### OpenRouter 一直失敗？
+
+先看通知或日誌的錯誤：
+
+- `HTTP 400: 'models' array must have 3 items or fewer.` → script 版本太舊，更新到 `2026-12-27.6` 以上。
+- `HTTP 429: Provider returned error [Google AI Studio, ...]` → 上游免費模型限流；等 60 秒冷卻或讓 OpenRouter 自動接替到下一個免費模型。
+- 帳號每日免費額度用完（訊息含 `free-models-per-day` 等）→ 等 00:00 UTC 重置、儲值 \$10 提高每日上限，或改用付費模型如 `openrouterModel=deepseek/deepseek-v4.1-flash-1214`（需餘額）。
+- `HTTP 401`／`403` → 檢查 `openrouterKey` 是否正確、是否被停用。
+
+### 日誌顯示 `config warning:` 怎麼辦？
+
+通常是金鑰或模型欄位格式錯誤：例如把 `{{{ }}}` 留在參數中、金鑰含前後空白、`cfAccountId` 不是 32 位 hex、或模型 ID 格式不符。依警告訊息修正即可（金鑰不會出現在日誌中）。
