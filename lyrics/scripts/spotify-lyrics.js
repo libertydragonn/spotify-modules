@@ -28,7 +28,10 @@
  *   enabled. AI cache entries whose provider is not in the current model list are always ignored.
  * - AI cooldown state persists the last sanitized failure reason so later songs log
  *   "cooldown (last error: ...)" instead of a bare "cooldown". One-shot resetAi clears AI cooldowns and
- *   last errors without touching the translation cache, keys, or provider preference.
+ *   last errors without touching the translation cache, keys, or provider preference. Stored cooldowns
+ *   are tagged with SCRIPT_VERSION + the active provider/model fingerprint and are ignored automatically
+ *   after a script update or config change, so a stale 429/timeout does not survive an upgrade. A plain
+ *   upstream 429 on OpenRouter cools down for 60s (daily free-tier quota still uses the 60m cooldown).
  * - Optional showModel flag appends a compact model badge (e.g. 〔Gemini Helium〕) to the first
  *   translated lyric line only (no duplication on repeated lines or preview_lines). Optional cache
  *   flag (default true; false disables and clears spotify_lyrics_cache_v1).
@@ -103,7 +106,13 @@ const MAX_PARALLEL_BATCHES = 4;
 const PROVIDER_STORE_KEY = "spotify_lyrics_provider_v1";
 const PROVIDER_COOLDOWN_MS = 5 * 60 * 1000;
 const AI_STATE_STORE_KEY = "spotify_lyrics_ai_state_v1";
+// Bump SCRIPT_VERSION on every behavior change: stored AI cooldowns from an older script (or from a
+// different provider/model configuration) are ignored automatically, so updating the module never
+// leaves the user stuck on a stale cooldown unless they explicitly want to keep it.
+const SCRIPT_VERSION = "2026-12-27.5";
+const AI_STATE_SCHEMA = 2;
 const AI_COOLDOWN_MS = 5 * 60 * 1000;
+const AI_OPENROUTER_429_COOLDOWN_MS = 60 * 1000;
 const AI_DAILY_COOLDOWN_MS = 60 * 60 * 1000;
 const AI_AUTH_COOLDOWN_MS = 10 * 60 * 1000;
 const AI_ERR_COOLDOWN_MS = 5 * 60 * 1000;
@@ -1236,12 +1245,38 @@ function saveProviderState(state) {
   writeStore(PROVIDER_STORE_KEY, next);
 }
 
-function loadAiState(now) {
-  const state = { cooldowns: {}, errors: {} };
+function buildAiStateFingerprint(aiConfig, aiProviders) {
+  const parts = [
+    "schema=" + AI_STATE_SCHEMA,
+    "ver=" + SCRIPT_VERSION,
+    aiConfig && aiConfig.strictModel ? "strict" : "auto",
+    aiConfig && aiConfig.hasExplicitModel ? "explicit" : "plain",
+  ];
+  if (Array.isArray(aiProviders)) {
+    for (let i = 0; i < aiProviders.length; i++) {
+      const p = aiProviders[i];
+      const chain =
+        Array.isArray(p.fallbackModels) && p.fallbackModels.length > 1 ? "[" + p.fallbackModels.join(",") + "]" : "";
+      parts.push(p.name + chain);
+    }
+  }
+  return parts.join("|");
+}
+
+function loadAiState(now, fingerprint) {
+  const cfg = typeof fingerprint === "string" ? fingerprint : "";
+  const state = { cooldowns: {}, errors: {}, ver: SCRIPT_VERSION, cfg };
   const raw = readStore(AI_STATE_STORE_KEY);
   if (!raw) return state;
   try {
     const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || parsed.ver !== SCRIPT_VERSION || parsed.cfg !== cfg) {
+      // Cooldowns belong to the script build and provider/model list that produced them. A fresh
+      // module update or a config change retries immediately instead of reusing a stale 429/timeout.
+      state.stale = true;
+      state.staleVer = parsed && typeof parsed.ver === "string" ? parsed.ver : "";
+      return state;
+    }
     if (parsed && typeof parsed === "object" && parsed.cooldowns && typeof parsed.cooldowns === "object") {
       const keys = Object.keys(parsed.cooldowns);
       const savedErrors = parsed.errors && typeof parsed.errors === "object" ? parsed.errors : {};
@@ -1271,7 +1306,11 @@ function saveAiState(state) {
   }
   const existing = readStore(AI_STATE_STORE_KEY);
   if (!existing && keys.length === 0 && Object.keys(errors).length === 0) return;
-  const next = JSON.stringify(Object.keys(errors).length > 0 ? { cooldowns, errors } : { cooldowns });
+  const payload = { cooldowns };
+  if (Object.keys(errors).length > 0) payload.errors = errors;
+  payload.ver = state.ver || SCRIPT_VERSION;
+  payload.cfg = typeof state.cfg === "string" ? state.cfg : "";
+  const next = JSON.stringify(payload);
   if (existing === next) return;
   writeStore(AI_STATE_STORE_KEY, next);
 }
@@ -2429,7 +2468,18 @@ async function translateLinesWithAi(
     );
   }
 
-  const aiState = loadAiState(now);
+  const aiState = loadAiState(now, buildAiStateFingerprint(aiConfig, aiProviders));
+  if (aiState.stale) {
+    const staleReason =
+      aiState.staleVer && aiState.staleVer !== SCRIPT_VERSION
+        ? aiState.staleVer + " -> " + SCRIPT_VERSION
+        : aiState.staleVer
+          ? "config changed"
+          : "legacy -> " + SCRIPT_VERSION;
+    console.log(
+      "spotify-lyrics: ignoring AI cooldowns from previous script/config (" + staleReason + "); retrying providers",
+    );
+  }
   const chunks = buildAiChunks(uniqueLines);
   const failures = [];
   const skippedGroups = Object.create(null);
@@ -2525,14 +2575,17 @@ async function translateLinesWithAi(
           }
           skippedGroups[provider.type] = true;
         } else {
-          const isDailyQuota = status === 429 && /per\s*day|perday|daily|rpd|day\s*limit/i.test(msg);
+          const isDailyQuota =
+            status === 429 && /per[\s_-]*day|perday|daily|rpd|day[\s_-]*limit|free-models-per-day/i.test(msg);
           const cd =
             status === 401 || status === 402 || status === 403
               ? AI_AUTH_COOLDOWN_MS
               : isDailyQuota
                 ? AI_DAILY_COOLDOWN_MS
                 : status === 429
-                  ? AI_COOLDOWN_MS
+                  ? provider.type === "openrouter"
+                    ? AI_OPENROUTER_429_COOLDOWN_MS
+                    : AI_COOLDOWN_MS
                   : AI_ERR_COOLDOWN_MS;
           aiState.cooldowns[provider.name] = Date.now() + cd;
           aiState.errors[provider.name] = msg.slice(0, 200);
@@ -2812,7 +2865,9 @@ function formatSummary(
     ") ai=" +
     aiList +
     " cache=" +
-    (cacheEnabled === false ? "off" : "on")
+    (cacheEnabled === false ? "off" : "on") +
+    " ver=" +
+    SCRIPT_VERSION
   );
 }
 

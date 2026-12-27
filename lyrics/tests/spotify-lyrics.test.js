@@ -8,6 +8,14 @@ const path = require("path");
 const vm = require("vm");
 
 const SCRIPT = fs.readFileSync(path.join(__dirname, "..", "scripts", "spotify-lyrics.js"), "utf8");
+const SCRIPT_VERSION = (SCRIPT.match(/const SCRIPT_VERSION = "([^"]+)"/) || [])[1] || "";
+
+// Mirrors buildAiStateFingerprint in the script for tests that seed spotify_lyrics_ai_state_v1 directly.
+function aiStateFingerprint(providers, { strict = false, explicit = false } = {}) {
+  const parts = ["schema=2", "ver=" + SCRIPT_VERSION, strict ? "strict" : "auto", explicit ? "explicit" : "plain"];
+  for (const name of providers) parts.push(name);
+  return parts.join("|");
+}
 
 function varint(v) {
   const out = [];
@@ -2329,7 +2337,12 @@ async function runTests() {
     assert.ok(store.spotify_lyrics_cache_v1.includes("第一次翻譯"));
     assert.strictEqual(first.notifications.length, 0);
 
-    store.spotify_lyrics_ai_state_v1 = '{"cooldowns":{"gemini:gemini-helium":9999999999999}}';
+    const preservedAiState = JSON.stringify({
+      cooldowns: { "gemini:gemini-helium": 9999999999999 },
+      ver: SCRIPT_VERSION,
+      cfg: aiStateFingerprint([]),
+    });
+    store.spotify_lyrics_ai_state_v1 = preservedAiState;
     const providerStateBefore = store.spotify_lyrics_provider_v1;
     const hit = await runScript({ store, body: song });
     assert.strictEqual(hit.requests.length, 0);
@@ -2357,7 +2370,7 @@ async function runTests() {
     assert.ok(store.spotify_lyrics_cache_v1.includes("清除後重譯"));
     assert.ok(!store.spotify_lyrics_cache_v1.includes("第一次翻譯"));
     assert.strictEqual(store.spotify_lyrics_clear_cache_state_v1, "true");
-    assert.strictEqual(store.spotify_lyrics_ai_state_v1, '{"cooldowns":{"gemini:gemini-helium":9999999999999}}');
+    assert.strictEqual(store.spotify_lyrics_ai_state_v1, preservedAiState);
     assert.strictEqual(store.spotify_lyrics_provider_v1, providerStateBefore);
 
     // Leaving clearCache=true does not keep wiping cache: the next request is a cache hit and sends no notification.
@@ -2619,6 +2632,164 @@ async function runTests() {
       decodeColorLyrics(Buffer.from(orRes.result.body)).lines[0].words,
       "Cloudflare slow\nOR慢但成功",
     );
+  });
+
+  await test("stale AI cooldowns are invalidated after script upgrade or config change, OpenRouter upstream 429 cools down 60s, and daily free-tier 429 cools down 60m", async () => {
+    const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "Cooldown invalidation")] });
+    const grokArg = { showModel: "true", cache: "false", grokKey: "xai-COOLDOWN-VERSION", grokModel: "grok-4.7" };
+
+    // Legacy state from an older script (no ver/cfg) must not block the first request after upgrading.
+    const store = {};
+    store.spotify_lyrics_ai_state_v1 = JSON.stringify({
+      cooldowns: { "grok:grok-4.7": 9999999999999 },
+      errors: { "grok:grok-4.7": "HTTP 429: old failure" },
+    });
+    const first = await runScript({
+      loon: true,
+      store,
+      body: song,
+      argument: grokArg,
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "grok");
+        return grokResponse('{"t":["升級後立即重試"]}');
+      },
+    });
+    assert.deepStrictEqual(first.requests.map((r) => r.provider), ["grok"]);
+    assert.ok(
+      first.logs.some((l) =>
+        l.includes("ignoring AI cooldowns from previous script/config (legacy -> " + SCRIPT_VERSION + ")"),
+      ),
+      first.logs.join("\n"),
+    );
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(first.result.body)).lines[0].words,
+      "Cooldown invalidation\n升級後立即重試  〔Grok grok-4.7〕",
+    );
+    const upgraded = JSON.parse(store.spotify_lyrics_ai_state_v1);
+    assert.strictEqual(upgraded.ver, SCRIPT_VERSION);
+    assert.strictEqual(upgraded.cfg, aiStateFingerprint(["grok:grok-4.7"], { explicit: true }));
+    assert.deepStrictEqual(upgraded.cooldowns, {});
+
+    // Same script version + same config: a stored cooldown still skips the provider on later songs.
+    const failStore = {};
+    let now = 1_700_000_000_000;
+    const failed = await runScript({
+      loon: true,
+      store: failStore,
+      body: song,
+      nowFn: () => now,
+      argument: grokArg,
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "grok");
+        return { status: 429, body: JSON.stringify({ error: { message: "rate limited" } }) };
+      },
+    });
+    assert.deepStrictEqual(failed.requests.map((r) => r.provider), ["grok"]);
+    const savedGrok = JSON.parse(failStore.spotify_lyrics_ai_state_v1);
+    assert.ok(savedGrok.cooldowns["grok:grok-4.7"] >= now + 5 * 60 * 1000);
+    assert.strictEqual(savedGrok.ver, SCRIPT_VERSION);
+    const skipped = await runScript({
+      loon: true,
+      store: failStore,
+      body: song,
+      nowFn: () => now + 1000,
+      argument: grokArg,
+      translateHandler: () => {
+        throw new Error("should not call grok while cooled down");
+      },
+    });
+    assert.strictEqual(skipped.requests.length, 0);
+    assert.ok(
+      skipped.logs.some((l) => l.includes("cooldown (last error: HTTP 429: rate limited)")),
+      skipped.logs.join("\n"),
+    );
+
+    // Changing the active provider/model list changes the fingerprint, so the old cooldown is ignored.
+    const afterConfigChange = await runScript({
+      loon: true,
+      store: failStore,
+      body: song,
+      nowFn: () => now + 2000,
+      argument: Object.assign({}, grokArg, { vercelKey: "vck_FRESH" }),
+      translateHandler: (req) => {
+        if (req.provider === "grok") return grokResponse('{"t":["改設定後重試"]}');
+        throw new Error("unexpected provider " + req.provider);
+      },
+    });
+    assert.deepStrictEqual(afterConfigChange.requests.map((r) => r.provider), ["grok"]);
+    assert.ok(
+      afterConfigChange.logs.some((l) => l.includes("ignoring AI cooldowns from previous script/config (config changed)")),
+      afterConfigChange.logs.join("\n"),
+    );
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(afterConfigChange.result.body)).lines[0].words,
+      "Cooldown invalidation\n改設定後重試  〔Grok grok-4.7〕",
+    );
+
+    // OpenRouter upstream 429 (transient provider limit): 60s cooldown instead of 5 minutes.
+    const orArg = {
+      showModel: "true",
+      cache: "false",
+      strictModel: "true",
+      useGrok: false,
+      grokKey: "xai-OLD",
+      grokModel: "grok-4.7",
+      openrouterKey: "sk-or-CD",
+    };
+    const orNow = 1_700_000_000_000;
+    const orStore = {};
+    const upstream429 = await runScript({
+      loon: true,
+      store: orStore,
+      body: song,
+      nowFn: () => orNow,
+      argument: orArg,
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "openrouter");
+        return {
+          status: 429,
+          body: JSON.stringify({
+            error: {
+              code: 429,
+              message: "Provider returned error",
+              metadata: { provider_name: "Google AI Studio", error_type: "rate_limit_exceeded" },
+            },
+          }),
+        };
+      },
+    });
+    assert.deepStrictEqual(upstream429.requests.map((r) => r.provider), ["openrouter"]);
+    const savedUpstream = JSON.parse(orStore.spotify_lyrics_ai_state_v1);
+    const upstreamKey = "openrouter:google/gemma-4-26b-a4b-it:free";
+    const upstreamExp = savedUpstream.cooldowns[upstreamKey];
+    assert.ok(
+      upstreamExp >= orNow + 55000 && upstreamExp <= orNow + 65000,
+      "expected ~60s cooldown, got " + (upstreamExp - orNow),
+    );
+    assert.ok(savedUpstream.errors[upstreamKey].includes("Google AI Studio"));
+
+    // OpenRouter daily free-tier quota: keep the long 60m cooldown so we do not hammer it every minute.
+    const dailyNow = 1_700_000_000_000;
+    const dailyStore = {};
+    await runScript({
+      loon: true,
+      store: dailyStore,
+      body: song,
+      nowFn: () => dailyNow,
+      argument: orArg,
+      translateHandler: () => ({
+        status: 429,
+        body: JSON.stringify({
+          error: {
+            code: 429,
+            message: "Rate limit exceeded: free-models-per-day. Add 10 credits to unlock 1000 free model requests per day",
+          },
+        }),
+      }),
+    });
+    const savedDaily = JSON.parse(dailyStore.spotify_lyrics_ai_state_v1);
+    const dailyExp = savedDaily.cooldowns[upstreamKey];
+    assert.ok(dailyExp >= dailyNow + 59 * 60 * 1000, "expected ~60m cooldown, got " + (dailyExp - dailyNow));
   });
 
   await test("showModel badge marks first translated line only, tracks cache provenance, and works in JSON mode", async () => {
@@ -4436,6 +4607,13 @@ async function runTests() {
           "gemini:gemini-3.5-flash-lite": futureCd,
           "gemini:gemini-3.1-flash-lite": futureCd,
         },
+        ver: SCRIPT_VERSION,
+        cfg: aiStateFingerprint([
+          "gemini:gemini-helium",
+          "gemini:gemini-4-hydrogen",
+          "gemini:gemini-3.5-flash-lite",
+          "gemini:gemini-3.1-flash-lite",
+        ]),
       }),
     };
     const writes = [];

@@ -89,7 +89,9 @@
 >     - `via gemini:gemini-helium`（或 `gemini-4-hydrogen` / `gemini-3.5-flash-lite` / `gemini-3.1-flash-lite` / `deepseek:deepseek-flash` / `grok:grok-4.3` / `vercel:...` / `openrouter:...` / `cloudflare:...`）＝ **AI 已成功生效**。
 >     - `AI fallback to Google Translate (...)` ＝ **自動模式下已呼叫 AI 但失敗降級**，括號內會顯示實際 HTTP 錯誤原因（例如地區不支援、金鑰無效或配額已滿，且已自動遮罩金鑰）。
 >     - `explicit model selected and AI failed; keeping original lyrics ...` ＝ **你指定了模型但該模型失敗**，這次保留原文、沒有退回 Google 翻譯；同時會彈出「AI 翻譯失敗，已保留原文」通知顯示遮罩後的錯誤原因。
->     - `xxx: cooldown (last error: ...)` ＝ 該供應商在冷卻中、本次直接跳過；括號內是上次失敗原因（金鑰已遮罩）。可用 `resetAi` 立即重置重試或等冷卻到期。
+>     - `xxx: cooldown (last error: ...)` ＝ 該供應商在冷卻中、本次直接跳過；括號內是上次失敗原因（金鑰已遮罩）。OpenRouter 上游 429（每次請求）冷卻 **60 秒**，OpenRouter 每日免費額度用完或其他供應商一般 429 冷卻 5 分鐘，每日配額（`free-models-per-day` 等）冷卻 60 分鐘；可用 `resetAi` 立即重置重試或等冷卻到期。
+>     - `ignoring AI cooldowns from previous script/config (legacy -> 版本)` 或 `(config changed)` ＝ **舊版 script 或舊設定留下的冷卻已自動失效**，本次會重新嘗試供應商；更新模組或更改供應商／模型／`strictModel` 後不需要再手動清冷卻。
+>     - 每行摘要最後的 `ver=2026-12-27.5` ＝ **目前實際執行的 script 版本**；若日誌沒有 `ver=` 或版本較舊，代表 Loon 還在使用舊快取，請重啟 Loon 或等 script 更新後再試。
 >     - `resetAi one-shot cleared AI cooldown state` ＝ **`resetAi` 已觸發**，AI 冷卻狀態已清除，本次請求會重新嘗試所選模型。
 >     - `clearCache one-shot cleared N cached translation(s)` ＝ **`clearCache` 已觸發**，本次請求前已清空 N 筆腳本翻譯快取並重新翻譯（`N=0` 表示原本沒有快取）。
 >     - `strictModel=on and AI failed; keeping original lyrics ...` ＝ **`strictModel=true` 已生效且指定模型失敗**，這次直接保留原文、沒有退回其他供應商或 Google 翻譯。
