@@ -1631,7 +1631,7 @@ async function runTests() {
         if (req.provider === "openrouter") {
           assert.strictEqual(req.headers.Authorization, "Bearer " + openrouterKey);
           const bodyObj = JSON.parse(req.body);
-          assert.strictEqual(bodyObj.model, "openrouter/free");
+          assert.strictEqual(bodyObj.model, "google/gemma-4-26b-a4b-it:free");
           return { status: 429, body: JSON.stringify({ error: { message: "rate limited" } }) };
         }
         assert.strictEqual(req.provider, "cloudflare");
@@ -1668,7 +1668,7 @@ async function runTests() {
     assert.ok(savedState.cooldowns["gemini:gemini-4-hydrogen"] > Date.now());
     assert.ok(savedState.cooldowns["gemini:gemini-3.5-flash-lite"] > Date.now());
     assert.ok(savedState.cooldowns["gemini:gemini-3.1-flash-lite"] > Date.now());
-    assert.ok(savedState.cooldowns["openrouter:openrouter/free"] > Date.now());
+    assert.ok(savedState.cooldowns["openrouter:google/gemma-4-26b-a4b-it:free"] > Date.now());
     assert.strictEqual(savedState.cooldowns["cloudflare:@cf/meta/llama-3.3-70b-instruct-fp8-fast"], undefined);
 
     // Second song skips cooled-down Gemini & OpenRouter straight to Cloudflare
@@ -2147,7 +2147,7 @@ async function runTests() {
     assert.deepStrictEqual(rAuth.requests.map((r) => r.provider), ["gemini:gemini-helium", "openrouter"]);
     assert.strictEqual(
       decodeColorLyrics(Buffer.from(rAuth.result.body)).lines[0].words,
-      "Geo blocked\n改走OpenRouter  〔OpenRouter〕",
+      "Geo blocked\n改走OpenRouter  〔OpenRouter Gemma 4 26B〕",
     );
   });
 
@@ -2251,7 +2251,7 @@ async function runTests() {
     const savedB = JSON.parse(storeB.spotify_lyrics_ai_state_v1);
     assert.ok(savedB.cooldowns["gemini:gemini-helium"] > nowB);
     assert.ok(savedB.cooldowns["gemini:gemini-3.5-flash-lite"] > nowB);
-    assert.ok(savedB.cooldowns["openrouter:openrouter/free"] > nowB);
+    assert.ok(savedB.cooldowns["openrouter:google/gemma-4-26b-a4b-it:free"] > nowB);
     assert.strictEqual(savedB.cooldowns["gemini:gemini-4-hydrogen"], undefined);
     assert.strictEqual(savedB.cooldowns["gemini:gemini-3.1-flash-lite"], undefined);
     assert.strictEqual(savedB.cooldowns["cloudflare:@cf/meta/llama-3.3-70b-instruct-fp8-fast"], undefined);
@@ -2594,6 +2594,30 @@ async function runTests() {
     assert.strictEqual(
       decodeColorLyrics(Buffer.from(cfRes.result.body)).lines[0].words,
       "Cloudflare slow\nCF慢但成功",
+    );
+
+    // Auto mode: single-provider OpenRouter is bounded by the 12.5s AI deadline (min of 15s cap and 12.5s remaining).
+    let orTimeout = null;
+    const orRes = await runScript({
+      loon: true,
+      store: {},
+      body: cfSong,
+      argument: { openrouterKey: "sk-or-AUTO-TIMEOUT" },
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "openrouter");
+        assert.strictEqual(JSON.parse(req.body).model, "google/gemma-4-26b-a4b-it:free");
+        orTimeout = req.timeout;
+        return {
+          status: 200,
+          body: JSON.stringify({ choices: [{ message: { content: '{"t":["OR慢但成功"]}' } }] }),
+        };
+      },
+    });
+    assert.ok(orTimeout >= 12400 && orTimeout <= 12500, "expected ~12500ms, got " + orTimeout);
+    assert.deepStrictEqual(orRes.requests.map((r) => r.provider), ["openrouter"]);
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(orRes.result.body)).lines[0].words,
+      "Cloudflare slow\nOR慢但成功",
     );
   });
 
@@ -3097,7 +3121,7 @@ async function runTests() {
     assert.ok(savedErr.cooldowns["vercel:openai/gpt-4.1-nano"] > Date.now() + 5 * 60 * 1000);
     assert.strictEqual(
       decodeColorLyrics(Buffer.from(rErr.result.body)).lines[0].words,
-      "Vercel song\n改走OR  〔OpenRouter〕",
+      "Vercel song\n改走OR  〔OpenRouter Gemma 4 26B〕",
     );
 
     // Group-fatal HTTP 402 skips remaining Vercel models immediately (only 1 Vercel request), cools down all 4, and falls back to Google Translate
@@ -3153,7 +3177,7 @@ async function runTests() {
     assert.ok(cdVerify["vercel:openai/gpt-4.1-nano"] > Date.now() + 5 * 60 * 1000);
     assert.strictEqual(
       decodeColorLyrics(Buffer.from(rVerify.result.body)).lines[0].words,
-      "Vercel song\n驗證轉OR  〔OpenRouter〕",
+      "Vercel song\n驗證轉OR  〔OpenRouter Gemma 4 26B〕",
     );
   });
 
@@ -3370,7 +3394,7 @@ async function runTests() {
     assert.deepStrictEqual(rGrokFatal.requests.map((r) => r.provider), ["grok", "openrouter"]);
     assert.strictEqual(
       decodeColorLyrics(Buffer.from(rGrokFatal.result.body)).lines[0].words,
-      "Official providers\nGrok失效改OR  〔OpenRouter〕",
+      "Official providers\nGrok失效改OR  〔OpenRouter Gemma 4 26B〕",
     );
     assert.ok(!rGrokFatal.logs.join("\n").includes(grokSecret));
     assert.ok(rGrokFatal.logs.join("\n").includes("[redacted]"), rGrokFatal.logs.join("\n"));
@@ -3641,6 +3665,7 @@ async function runTests() {
     assert.deepStrictEqual(cfDecoded.lines.map((l) => l.words), ["Strict only\n嚴格模式Cloudflare  〔Cloudflare Llama 3.3〕"]);
 
     const rOrStrict = await runScript({
+      loon: true,
       store: {},
       body: song,
       argument: {
@@ -3653,13 +3678,44 @@ async function runTests() {
       },
       translateHandler: (req) => {
         assert.strictEqual(req.provider, "openrouter");
-        assert.strictEqual(JSON.parse(req.body).model, "openrouter/free");
+        assert.strictEqual(JSON.parse(req.body).model, "google/gemma-4-26b-a4b-it:free");
+        // Explicit model / strictModel mode gives OpenRouter the full 15s request cap (no Google fallback).
+        assert.ok(req.timeout >= 14900 && req.timeout <= 15000, "expected ~15000ms, got " + req.timeout);
         return { status: 200, body: JSON.stringify({ choices: [{ message: { content: '{"t":["嚴格模式OR"]}' } }] }) };
       },
     });
     assert.deepStrictEqual(rOrStrict.requests.map((r) => r.provider), ["openrouter"]);
+    assert.ok(
+      rOrStrict.logs.some((l) => l.includes("ai=[openrouter:google/gemma-4-26b-a4b-it:free]")),
+      rOrStrict.logs.join("\n"),
+    );
     const orDecoded = decodeColorLyrics(Buffer.from(rOrStrict.result.body));
-    assert.deepStrictEqual(orDecoded.lines.map((l) => l.words), ["Strict only\n嚴格模式OR  〔OpenRouter〕"]);
+    assert.deepStrictEqual(orDecoded.lines.map((l) => l.words), ["Strict only\n嚴格模式OR  〔OpenRouter Gemma 4 26B〕"]);
+
+    // Explicit openrouterModel overrides the default and stays single-model (openrouter/free router remains selectable).
+    const rOrExplicit = await runScript({
+      loon: true,
+      store: {},
+      body: song,
+      argument: {
+        showModel: "true",
+        strictModel: "true",
+        useGrok: false,
+        grokKey: "xai-OLD",
+        openrouterKey: "sk-or-STRICT2",
+        openrouterModel: "openrouter/free",
+      },
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "openrouter");
+        assert.strictEqual(JSON.parse(req.body).model, "openrouter/free");
+        return { status: 200, body: JSON.stringify({ choices: [{ message: { content: '{"t":["自選OR路由"]}' } }] }) };
+      },
+    });
+    assert.deepStrictEqual(rOrExplicit.requests.map((r) => r.provider), ["openrouter"]);
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(rOrExplicit.result.body)).lines[0].words,
+      "Strict only\n自選OR路由  〔OpenRouter〕",
+    );
 
     // Two explicit models: helium fails fast, then the explicitly selected Vercel DeepSeek succeeds; no default Gemini models.
     const rTwo = await runScript({

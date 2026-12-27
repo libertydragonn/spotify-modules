@@ -16,7 +16,7 @@
  *     2. Official DeepSeek (useDeepseek + deepseekKey, optional deepseekModel): optional custom model -> deepseek-flash (non-thinking JSON mode) via https://api.deepseek.com/chat/completions
  *     3. Official Grok (useGrok + grokKey, optional grokModel): grok-4.3 (Grok Responses API; reasoning none on 4.3, low on 4.5-4.7; JSON output; store false) via https://api.grok.com/v1/responses
  *     4. Vercel AI Gateway (useVercel + vercelKey, optional vercelModel): quality-first affordable Free-Tier priority deepseek/deepseek-v4.1-flash-1214 -> google/gemini-2.5-flash-lite -> openai/gpt-5-nano -> openai/gpt-4.1-nano via https://ai-gateway.vercel.sh/v1/chat/completions
- *     5. OpenRouter free (useOpenrouter + openrouterKey): openrouter/free
+ *     5. OpenRouter free (useOpenrouter + openrouterKey): google/gemma-4-26b-a4b-it:free (override with openrouterModel; openrouter/free router also works)
  *     6. Cloudflare Workers AI free (useCloudflare + cfAccountId + cfToken): @cf/meta/llama-3.3-70b-instruct-fp8-fast
  *     7. Free Google Translate fallback: android-at POST -> ios-it -> dict-chrome-ex -> gtx
  * - Model selection is strict per provider: setting geminiModel/deepseekModel/grokModel/vercelModel/
@@ -92,6 +92,7 @@ const AI_REQ_MS = 5000;
 const AI_EXTENDED_REQ_MS = 7000;
 const AI_GROK_REQ_MS = 15000;
 const AI_CF_REQ_MS = 15000;
+const AI_OPENROUTER_REQ_MS = 15000;
 const AI_TIER_RESERVE_MS = 2500;
 const AI_TIER_RESERVE_4_MS = 2000;
 const AI_TIER_RESERVE_6_MS = 1600;
@@ -117,7 +118,7 @@ const DEFAULT_VERCEL_MODELS = [
   "openai/gpt-5-nano",
   "openai/gpt-4.1-nano",
 ];
-const DEFAULT_OPENROUTER_MODEL = "openrouter/free";
+const DEFAULT_OPENROUTER_MODEL = "google/gemma-4-26b-a4b-it:free";
 const DEFAULT_CF_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const GEMINI_MODEL_RE = /^[A-Za-z0-9._-]+$/;
 const DEEPSEEK_MODEL_RE = /^[A-Za-z0-9._-]+$/;
@@ -820,7 +821,7 @@ function collectAiConfigWarnings(aiConfig) {
       VERCEL_MODEL_RE,
       "expected creator/model, e.g. deepseek/deepseek-v4.1-flash-1214",
     ],
-    ["openrouterModel", "spotify_lyrics_openrouter_model", OPENROUTER_MODEL_RE, "e.g. openrouter/free"],
+    ["openrouterModel", "spotify_lyrics_openrouter_model", OPENROUTER_MODEL_RE, "e.g. google/gemma-4-26b-a4b-it:free"],
     ["cfModel", "spotify_lyrics_cf_model", CF_MODEL_RE, "e.g. @cf/meta/llama-3.3-70b-instruct-fp8-fast"],
   ];
   for (let i = 0; i < modelFields.length; i++) {
@@ -2085,6 +2086,7 @@ function getAiRequestTimeoutMs(provider) {
   if (provider && provider.type === "deepseek") return AI_EXTENDED_REQ_MS;
   if (provider && provider.type === "grok") return AI_GROK_REQ_MS;
   if (provider && provider.type === "cloudflare") return AI_CF_REQ_MS;
+  if (provider && provider.type === "openrouter") return AI_OPENROUTER_REQ_MS;
   if (provider && provider.type === "vercel" && /^deepseek\/deepseek-v4\.1-flash(?:$|-)/i.test(provider.model || "")) {
     return AI_EXTENDED_REQ_MS;
   }
@@ -2763,6 +2765,7 @@ function formatModelBadge(providerName, cachedBy, sourceNote) {
   else if (eff === "vercel:google/gemini-3.5-flash-lite") label = "Vercel Gemini 3.5 Lite";
   else if (eff.indexOf("vercel:") === 0) label = "Vercel " + eff.slice(7);
   else if (eff === "openrouter:openrouter/free") label = "OpenRouter";
+  else if (eff === "openrouter:google/gemma-4-26b-a4b-it:free") label = "OpenRouter Gemma 4 26B";
   else if (eff.indexOf("openrouter:") === 0) label = "OpenRouter " + eff.slice(11);
   else if (eff === "cloudflare:@cf/meta/llama-3.3-70b-instruct-fp8-fast") label = "Cloudflare Llama 3.3";
   else if (eff.indexOf("cloudflare:") === 0) label = "Cloudflare " + eff.slice(11);
