@@ -46,6 +46,8 @@ Works out of the box with **no API key** using multi-endpoint Google Translate, 
 | Stash (`.stoverride`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/spotify-lyrics.stoverride` |
 
 > **Quantumult X users:** add `.conf` under **Rewrite → Resource** (not as a full profile). Use the built-in **self-hosted HTTP Backend settings page** or **BoxJs subscription** to configure AI keys and toggles — see [Setup & troubleshooting (Traditional Chinese)](docs/lyrics-setup.md#設定方式). For non-QX-native proxy node subscriptions (Clash / Surge / Base64 / `hy2://`), configure `resource_parser_url` first — see [QX node & subscription notes (Traditional Chinese)](docs/install.md#quantumult-x-匯入節點與訂閱連結注意事項).
+>
+> **Stash users:** Stash 5.0+ supports native override parameters — after installing or updating `.stoverride`, open **Parameters** in the override details to configure AI keys and toggles (older versions can use BoxJs); see [Setup & troubleshooting (Traditional Chinese)](docs/lyrics-setup.md#設定方式).
 
 ## Documentation
 

@@ -35,7 +35,7 @@
 ### Loon / Stash / Quantumult X
 
 - **Loon**：外掛參數使用**原生 iOS 開關按鈕（`switch`）**管理 `showModel`、`cache`、`clearCache`、`resetAi`、`strictModel`、`useGemini`、`useDeepseek`、`useGrok`、`useVercel`、`useOpenrouter`、`useCloudflare`（可一鍵切換而不清空 Key），並支援填入 `geminiKey`、`deepseekKey`、`grokKey`、`vercelKey`、`openrouterKey` 等，以及選填的 `geminiModel`、`deepseekModel`、`grokModel`、`vercelModel`、`openrouterModel`、`cfModel`。**注意**：除了開啟外掛與 MITM 外，還必須開啟 Loon 全域的 **MITM、腳本（Script）、重寫（Rewrite）** 總開關並重連 VPN。
-- **Stash**：直接在 `argument` 調整。
+- **Stash（5.0+ 推薦，原生參數表單，更新覆寫不會遺失 Key）**：安裝或更新 `spotify-lyrics.stoverride` 後，在覆寫詳情點 **「參數」**，即可直接以原生下拉選單、開關（`switch`）與輸入框設定 `lang`／`mode`／AI Key／獨立開關／模型／`aiOrder`／`clearCache`／`resetAi`，按 **「儲存並套用」** 立即生效（參數僅存於本機、不會隨覆寫匯出）。同時確認 Stash 已啟用 **HTTPS 解密（MITM）** 並信任 CA 憑證。若為 Stash 5.0 以下舊版，可升級至 5.0+ 或透過 BoxJs 訂閱 `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/spotify-lyrics.boxjs.json`（未展開參數時腳本會自動回退讀取 `$persistentStore`）。
 - **Quantumult X**：
   1. **正確匯入位置**：到 **重寫 → 規則資源 → `+`** 加入 `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/spotify-lyrics.conf`（**不要**匯入到「配置文件 → 下載配置」，否則會報 `hostname = ...` 語法錯誤）。接著打開 **「重寫」** 與 **「MitM」** 兩個總開關，並生成／信任 MitM CA 證書。若代理節點訂閱（例如 `hy2://`、Clash、Surge 或 Base64）匯入失敗，請見 [Quantumult X 匯入節點與訂閱連結注意事項](install.md#quantumult-x-匯入節點與訂閱連結注意事項)。
   2. **方式一：自託管本機設定頁（推薦，零第三方依賴）**：QX 的 `.conf` 沒有圖形參數介面，本倉庫提供零依賴 `HTTP Backend` 設定頁。可用介面新增或直接編輯配置文件：
@@ -68,7 +68,7 @@
 
 - **Loon（原生開關，一鍵）**：打開歌詞外掛 → 把 **`Clear lyric cache once`** 開關打開。下一次歌詞請求會先清空 `spotify_lyrics_cache_v1`，該次請求立即重新翻譯並寫回新快取；之後即使開關留在開啟狀態也只清一次，快取照常運作。要再清一次：把開關關掉，播任意一首外語歌讓腳本看到關閉狀態後，再打開。
 - **Surge / Shadowrocket**：模組 →「編輯參數」把 `clearCache` 由 `false` 改成 `true`，或直接填新的任意字串（例如 `clear2`）。下次歌詞請求會清除一次並保持快取開啟；要再清一次可填另一個新字串，或改回 `false` 並播一首歌後再設 `true`。
-- **Stash**：把 `argument` 的 `clearCache` 改為 `true`（或新的任意字串），規則同 Surge。
+- **Stash（5.0+ 原生開關，一鍵）**：覆寫詳情 →「參數」→ 打開 **`清除歌詞快取一次（clearCache）`** 後點「儲存並套用」（規則同 Loon）；舊版可於 BoxJs 或 `argument` 調整。
 - **Quantumult X**：在 `$prefs` 設 `spotify_lyrics_clear_cache=true`（或任何非 `false` 的新字串）；要再清一次請改為另一個新字串，或先設 `false` 並播一首歌後再設 `true`。
 - **行為**：清除成功會顯示通知「已清除 N 筆翻譯快取」，日誌顯示 `clearCache one-shot cleared N cached translation(s)`。只會清腳本自己的 `spotify_lyrics_cache_v1`（AI 與 Google 譯文共用），**不會**重置 AI 冷卻／供應商偏好，也**不會**清 Spotify App 自己的歌詞快取。
 - **若歌曲已在 Spotify 內快取**，仍需播一首新的外語歌，或到 Spotify `設定 → 儲存空間 → 清除快取` 讓 Spotify 重新請求歌詞。判斷方法見 [排查未觸發或仍是舊譯文](#排查未觸發或仍是舊譯文)。
@@ -82,7 +82,7 @@
 - **同一設定下想立刻重試**：
   - **Loon**：打開 `Reset AI cooldowns once` 開關。
   - **Surge／Shadowrocket**：把 `resetAi` 由 `false` 改為 `true`（或新字串）。
-  - **Stash**：`argument` 設 `resetAi=true`。
+  - **Stash（5.0+）**：覆寫詳情 →「參數」→ 打開 `重置 AI 冷卻一次（resetAi）` 後點「儲存並套用」；舊版可於 BoxJs 或 `argument` 設 `resetAi=true`。
   - **Quantumult X**：`$prefs` 設 `spotify_lyrics_reset_ai=true`。
 - 下一次歌詞請求會先清除 AI 冷卻狀態與延遲歷史（`spotify_lyrics_ai_latency_v1`）再重試所選模型；日誌顯示 `resetAi one-shot cleared AI cooldown state and latency history`，並通知「已重置 AI 冷卻狀態」。
 - 重複使用規則同 `clearCache`（Loon 關掉後播一首歌再開；其他可換新字串或 `false`→`true`）。
@@ -139,7 +139,7 @@
 
 ### 只想測試某一個供應商，要刪掉其他 Key 嗎？
 
-不用。把其他供應商的 `use*=false` 即可（Loon 直接關閉開關；Surge／Shadowrocket 改參數；QX 改 `$prefs`）。不想用 OpenRouter 的免費鏈備援時，可設 `useOpenrouter=false`／`useCloudflare=false` 或留空其 Key。
+不用。把其他供應商的 `use*=false` 即可（Loon／Stash 5.0+ 直接關閉開關；Surge／Shadowrocket 改參數；QX 改 `$prefs` 或用本機設定頁）。不想用 OpenRouter 的免費鏈備援時，可設 `useOpenrouter=false`／`useCloudflare=false` 或留空其 Key。
 
 ### Vercel DeepSeek 用一陣子後一直失敗／顯示 request timeout？
 

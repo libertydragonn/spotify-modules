@@ -46,6 +46,8 @@
 | Stash (`.stoverride`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/spotify-lyrics.stoverride` |
 
 > **Quantumult X 用戶**：`.conf` 請加到「重寫 → 規則資源」（勿匯入完整配置文件）；AI 金鑰與開關可使用倉庫內建的**自託管 HTTP Backend 本機設定頁**或 **BoxJs 訂閱**（見 [設定與排查（QX）](docs/lyrics-setup.md#設定方式)）。若匯入非 QX 原生格式的代理節點訂閱失敗，請見 [QX 匯入節點與訂閱連結注意事項](docs/install.md#quantumult-x-匯入節點與訂閱連結注意事項)。
+>
+> **Stash 用戶**：Stash 5.0+ 已支援原生覆寫參數，安裝或更新 `.stoverride` 後於覆寫詳情點**「參數」**即可直接填寫 AI Key 與開關（舊版可搭配 BoxJs），詳見 [設定與排查（Stash）](docs/lyrics-setup.md#設定方式)。
 
 ## 文件導覽
 

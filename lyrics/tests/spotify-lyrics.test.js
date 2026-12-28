@@ -5787,6 +5787,174 @@ async function runTests() {
     assert.strictEqual(decOverride.lines[0].words, "Hello world\n哈囉世界");
   });
 
+  await test("Stash 5.0+ override declares all 27 native parameters with |json encoding and falls back cleanly when unexpanded", async () => {
+    const stoverride = fs.readFileSync(path.join(__dirname, "..", "spotify-lyrics.stoverride"), "utf8");
+    assert.ok(/^arguments-version:\s*1\s*$/m.test(stoverride), "arguments-version must be 1");
+    assert.ok(
+      /header-rewrite:[\s\S]*?request-del If-None-Match/.test(stoverride),
+      "header-rewrite must strip If-None-Match",
+    );
+
+    const argsBlockMatch = /^arguments:\r?\n([\s\S]*?)\r?\nhttp:/m.exec(stoverride);
+    assert.ok(argsBlockMatch, "arguments block must exist before http:");
+    const declaredKeys = [];
+    const declaredTypes = Object.create(null);
+    const lines = argsBlockMatch[1].split(/\r?\n/);
+    let currentKey = "";
+    for (const line of lines) {
+      const keyMatch = /^  ([A-Za-z0-9_]+):\s*$/.exec(line);
+      if (keyMatch) {
+        currentKey = keyMatch[1];
+        assert.ok(/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(currentKey), "invalid Stash parameter name: " + currentKey);
+        declaredKeys.push(currentKey);
+        continue;
+      }
+      const typeMatch = /^    type:\s*(input|select|switch)\s*$/.exec(line);
+      if (typeMatch && currentKey) declaredTypes[currentKey] = typeMatch[1];
+    }
+
+    const expectedKeys = [
+      "lang",
+      "mode",
+      "showModel",
+      "cache",
+      "clearCache",
+      "resetAi",
+      "strictModel",
+      "aiOrder",
+      "useGemini",
+      "geminiKey",
+      "geminiModel",
+      "useDeepseek",
+      "deepseekKey",
+      "deepseekModel",
+      "useGrok",
+      "grokKey",
+      "grokModel",
+      "useVercel",
+      "vercelKey",
+      "vercelModel",
+      "useOpenrouter",
+      "openrouterKey",
+      "openrouterModel",
+      "useCloudflare",
+      "cfAccountId",
+      "cfToken",
+      "cfModel",
+    ];
+    assert.deepStrictEqual(declaredKeys, expectedKeys, "declared Stash parameters must match expected list");
+    for (const key of expectedKeys) {
+      assert.ok(declaredTypes[key], "missing type for Stash parameter: " + key);
+    }
+
+    const argLineMatch = /^\s*argument:\s*'([\s\S]*?)'\s*$/m.exec(stoverride);
+    assert.ok(argLineMatch, "script argument template must exist as single-quoted string");
+    const argTemplate = argLineMatch[1];
+    const placeholderKeys = [];
+    const phRe = /\$\{args\.([A-Za-z0-9_]+)\|json\}/g;
+    let phMatch;
+    while ((phMatch = phRe.exec(argTemplate)) !== null) {
+      placeholderKeys.push(phMatch[1]);
+    }
+    assert.deepStrictEqual(
+      placeholderKeys,
+      declaredKeys,
+      "argument ${args.*|json} placeholders must match declared parameters 1-to-1",
+    );
+
+    // Simulate Stash 5.0+ |json template expansion.
+    const values = {
+      lang: "zh-TW",
+      mode: "bilingual",
+      showModel: true,
+      cache: false,
+      clearCache: false,
+      resetAi: false,
+      strictModel: true,
+      aiOrder: "vercel,grok",
+      useGemini: false,
+      geminiKey: "AIzaIGNORED",
+      geminiModel: "",
+      useDeepseek: true,
+      deepseekKey: "",
+      deepseekModel: "",
+      useGrok: true,
+      grokKey: "xai-STASH_GROK_1",
+      grokModel: "",
+      useVercel: true,
+      vercelKey: "vck_STASH_TEST_1",
+      vercelModel: "deepseek/deepseek-v4.1-flash-1214",
+      useOpenrouter: true,
+      openrouterKey: "",
+      openrouterModel: "",
+      useCloudflare: true,
+      cfAccountId: "",
+      cfToken: "",
+      cfModel: "",
+    };
+    const expandedArg = argTemplate.replace(/\$\{args\.([A-Za-z0-9_]+)\|json\}/g, (_, k) => JSON.stringify(values[k]));
+    assert.doesNotThrow(() => JSON.parse(expandedArg), "expanded Stash argument must be valid JSON");
+
+    const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "Stash test line")] });
+    const rExpanded = await runScript({
+      store: {},
+      body: song,
+      argument: expandedArg,
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "vercel");
+        assert.strictEqual(JSON.parse(req.body).model, "deepseek/deepseek-v4.1-flash-1214");
+        assert.strictEqual(req.headers.Authorization, "Bearer vck_STASH_TEST_1");
+        return {
+          status: 200,
+          body: JSON.stringify({
+            choices: [{ message: { content: JSON.stringify({ t: ["Stash 測試歌詞"] }) } }],
+          }),
+        };
+      },
+    });
+    assert.strictEqual(
+      rExpanded.logs.some((l) => l.includes("config warning:")),
+      false,
+      "expanded Stash argument must emit zero config warnings",
+    );
+    assert.strictEqual(rExpanded.requests.map((r) => r.provider).join(","), "vercel");
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(rExpanded.result.body)).lines[0].words,
+      "Stash test line\nStash 測試歌詞  〔Vercel DeepSeek V4.1 Flash〕",
+    );
+
+    // Simulate Stash < 5.0 passing the unexpanded literal template string.
+    const rFallback = await runScript({
+      store: {
+        spotify_lyrics_vercel_key: "vck_BOXJS_FALLBACK",
+        spotify_lyrics_show_model: "true",
+        spotify_lyrics_cache: "false",
+      },
+      body: song,
+      argument: argTemplate,
+      translateHandler: (req) => {
+        assert.strictEqual(req.provider, "vercel");
+        assert.strictEqual(JSON.parse(req.body).model, "deepseek/deepseek-v4.1-flash-1214");
+        assert.strictEqual(req.headers.Authorization, "Bearer vck_BOXJS_FALLBACK");
+        return {
+          status: 200,
+          body: JSON.stringify({
+            choices: [{ message: { content: JSON.stringify({ t: ["BoxJs 備援歌詞"] }) } }],
+          }),
+        };
+      },
+    });
+    assert.strictEqual(
+      rFallback.logs.some((l) => l.includes("config warning:")),
+      false,
+      "unexpanded Stash template must emit zero config warnings",
+    );
+    assert.strictEqual(
+      decodeColorLyrics(Buffer.from(rFallback.result.body)).lines[0].words,
+      "Stash test line\nBoxJs 備援歌詞  〔Vercel DeepSeek V4.1 Flash〕",
+    );
+  });
+
   console.log(passed + " tests passed");
 }
 
