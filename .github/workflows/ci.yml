@@ -16,6 +16,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -25,8 +27,8 @@ jobs:
       - name: Build generated scripts
         run: npm run build
 
-      - name: Verify generated spot-proto-ev3.js is up to date
-        run: git diff --exit-code full/scripts/spot-proto-ev3.js
+      - name: Verify generated scripts are up to date
+        run: git diff --exit-code full/scripts/spot-proto-ev3.js lyrics/scripts/spotify-lyrics.js lyrics/scripts/spotify-lyrics-lite.js
 
       - name: Run unit tests
         run: npm test

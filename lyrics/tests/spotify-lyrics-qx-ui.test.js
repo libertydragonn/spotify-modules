@@ -239,7 +239,10 @@ test("POST /clear-cache, POST /reset-ai, and unknown route behave correctly", ()
 
 test("spotify-lyrics.boxjs.json is valid, self-hosted, and matches spotify-lyrics.js keys", () => {
   assert.strictEqual(BOXJS.repo, "https://github.com/libertydragonn/spotify-modules");
-  assert.ok(BOXJS.icon.startsWith("https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/"));
+  assert.match(
+    BOXJS.icon,
+    /^https:\/\/raw\.githubusercontent\.com\/libertydragonn\/spotify-modules\/[0-9a-f]{40}\/icons\/spotify\.png$/,
+  );
   assert.ok(Array.isArray(BOXJS.apps) && BOXJS.apps.length === 1);
   const app = BOXJS.apps[0];
   assert.strictEqual(app.id, "spotify_lyrics");

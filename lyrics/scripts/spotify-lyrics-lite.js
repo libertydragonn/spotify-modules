@@ -1,32 +1,23 @@
 /**
+ * Auto-generated from lyrics/src/{core,entry-lite}.js by node lyrics/tools/build-lyrics.mjs
+ * (unminified JS for auditability). Do not edit directly. Source SHA-256: 8ad4355ed6163eb65eb582aba0678af7e64b3258f58a2e3ef014efe5edbabe01
+ *
  * Spotify Lyrics Translation Lite — Google Translate only (zero-dependency, unminified).
  * Lightweight variant of spotify-lyrics.js for older devices (3GB/4GB RAM) or users who do not need
- * AI API providers: removes all AI provider code, cooldown tracking, and latency telemetry while
- * keeping full protobuf/JSON rewriting, official alternative reuse, 4-endpoint Google Translate
- * fallback, vocalization filtering, line-boundary reconstruction, and 7-day content-hashed caching.
+ * AI API providers: omits all AI provider code, cooldown tracking, and latency telemetry while
+ * sharing the exact same protobuf/JSON rewriting, official alternative reuse, 4-endpoint Google
+ * Translate fallback, vocalization filtering, line-boundary reconstruction, and 7-day caching.
  *
  * Shares the same $argument names (lang, mode, showModel, cache, clearCache), $prefs keys
  * (spotify_lyrics_*), and local cache keys (spotify_lyrics_cache_v1 / spotify_lyrics_provider_v1)
- * with the full spotify-lyrics.js script. Enable ONLY one of lyrics or lyrics-lite.
+ * with spotify-lyrics.js. Enable ONLY one of lyrics or lyrics-lite.
  *
  * Privacy: ONLY deduplicated lyric text lines are sent to Google Translate without cookies.
  * Spotify headers, cookies, Authorization tokens, and track IDs are never forwarded or cached.
- *
- * ColorLyricsResponse wire schema:
- *   ColorLyricsResponse  1: LyricsResponse
- *   LyricsResponse       1: sync_type (enum)       2: LyricsLine (repeated)
- *                        8: showTranslation (bool) 9: Alternative (repeated)
- *                        10: language (string)     17: preview_lines (repeated LyricsLine)
- *                        19: translation_languages (repeated string)
- *   LyricsLine           1: start_time_ms          2: words (string)
- *                        3: syllables (repeated)
- *   Alternative          1: language (string)      2: lines (repeated string)
- *                        3: is_rtl_language (bool)
- *
- * Unknown and sibling fields are copied verbatim. Any error, timeout, non-200 status,
- * same-language lyrics, existing exact target-language/script translation (in native mode),
- * or unchanged output passes through via $done({}).
  */
+
+// Shared zero-dependency core for spotify-lyrics.js and spotify-lyrics-lite.js.
+// Edit lyrics/src/*, then run "npm run build" from the repository root to regenerate both scripts.
 
 const DEFAULT_LANG = "zh-TW";
 const DEFAULT_MODE = "bilingual";
@@ -40,6 +31,9 @@ const MIN_REMAINING_MS = 250;
 const MAX_PARALLEL_BATCHES = 4;
 const PROVIDER_STORE_KEY = "spotify_lyrics_provider_v1";
 const PROVIDER_COOLDOWN_MS = 5 * 60 * 1000;
+// Bump SCRIPT_VERSION on every behavior change: stored AI cooldowns from an older script (or from a
+// different provider/model configuration) are ignored automatically, so updating the module never
+// leaves the user stuck on a stale cooldown unless they explicitly want to keep it.
 const SCRIPT_VERSION = "2026-12-28.1";
 const CACHE_STORE_KEY = "spotify_lyrics_cache_v1";
 const CLEAR_CACHE_STORE_KEY = "spotify_lyrics_clear_cache";
@@ -762,8 +756,11 @@ function isJsonResponse(headers, rawBody) {
 
 const VOCAL_FILLER_RE = /^(?:o+h+|a+h+|u+h+|e+h+|m+h*|h+m+|w+h?o+a+h*|w+o+o+(?:h+o+o+)?|y+a+h+|a+y+e+)$/i;
 const VOCAL_CHANT_RE = /^(?:la|na|da|ba|ha|tra|sha|doo)$/i;
+// Repeated single chant unit inside one token: lala/lalala/nanana/dada/haha/doodoo...
+// Deliberately does NOT match mixed-unit words such as "banana" (ba+na+na).
 const VOCAL_REPEAT_RE = /^(la|na|da|ba|ha|tra|sha|doo)\1+$/i;
 const VOCAL_TOKEN_SPLIT_RE = /[\s()[\]'".,!?~♪\-–—。，！？、；：（）【】「」『』・…〜～]+/;
+// CJK interjection/vocal patterns for conservative whole-line hum/chant detection.
 const VOCAL_ZH_CHARS_RE = /^[啊呀哦喔噢呃嗯哼嘿啦呐哇哟唷咿哈呵嘻嚕囉咯啰耶呦吼呜嗚]+$/;
 const VOCAL_JA_UNIT_RE = /^[あおうえらるなはんアオウエラルナハン]$/;
 const VOCAL_JA_PROLONGED_RE = /^(?:[あおうえらるなはアオウエラルナハ]ー){2,}$/;
@@ -808,6 +805,9 @@ function isVocalizationOnly(line) {
   }
   if (allFiller) return true;
   if (allChant && tokens.length >= 2) return true;
+  // CJK: conservatively skip only genuine whole-line hums/chants (e.g. 啊啊啊, 啦啦啦, 嘿哟嘿哟,
+  // ララララ, あーあー, オーオー, 나나나, 라라라, 음음, 랄라랄라). Normal words, mimetic adverbs
+  // (ふわふわ, ひらひら, いい, 하나하나) and single syllables (La / 啊 / ラ / 나) still go to translation.
   const compact = tokens.join("");
   const chars = Array.from(compact);
   if (isPeriodicVocalization(chars) && VOCAL_ZH_CHARS_RE.test(compact)) return true;
@@ -1068,20 +1068,17 @@ function clearLyricsCacheIfPresent() {
   return count;
 }
 
-function notifyLyricsCacheCleared(count) {
+function notifyLyricsCacheCleared(count, title) {
   try {
     if (typeof $notification !== "undefined" && $notification && typeof $notification.post === "function") {
       $notification.post(
-        "Spotify 歌詞翻譯（輕量版）",
+        title || "Spotify 歌詞翻譯",
         count > 0 ? "已清除 " + count + " 筆翻譯快取" : "翻譯快取已是空的",
         "腳本快取已清；若舊歌仍顯示舊譯文，請播一首沒聽過的外語歌，或到 Spotify 設定 → 儲存空間 → 清除快取。",
       );
     }
   } catch (e) {}
 }
-
-// ---------------------------------------------------------------------------------------------------
-// Google Translate response parsing & HTTP runner.
 
 function mapJoinedOrPairs(joined, pairs, batch, transMap) {
   const split = joined.split(/\r?\n/);
@@ -1160,6 +1157,7 @@ function parseGooglePayload(bodyText, batch, transMap) {
   }
 
   if (Array.isArray(data) && data.length > 0) {
+    // dict-chrome-ex: ["text", ...] or [["text", "lang"], ...]
     const isFlatList = data.every(function (item) {
       return typeof item === "string" || (Array.isArray(item) && typeof item[0] === "string");
     });
@@ -1195,6 +1193,7 @@ function parseGooglePayload(bodyText, batch, transMap) {
       if (added === 0) throw new Error("no translated lines matched");
       return;
     }
+    // gtx nested segments: [[[translated, orig, ...], ...], ...]
     if (Array.isArray(data[0]) && (data[0].length === 0 || Array.isArray(data[0][0]))) {
       let joined = "";
       const pairs = [];
@@ -1437,6 +1436,7 @@ async function translateLines(uniqueLines, sourceLang, googleLang, deadline, cac
     return { transMap, providerName, cachedBy: "", batchCount };
   }
 
+  // Cold-start staggered hedge: only when no healthy preferred provider is remembered.
   if (!ordering.hasPreferred && order.length >= 2 && typeof setTimeout === "function") {
     const primaryIdx = order[0];
     let hedgeIdx = -1;
@@ -1549,9 +1549,6 @@ async function translateLines(uniqueLines, sourceLang, googleLang, deadline, cac
   throw new Error("all providers failed: " + failures.join("; "));
 }
 
-// ---------------------------------------------------------------------------------------------------
-// Resolution, output formatting, and runtime entry point.
-
 function buildFirstOccurrenceMap(originalLines, translatedLines) {
   const map = new Map();
   for (let i = 0; i < originalLines.length; i++) {
@@ -1566,6 +1563,50 @@ function hasLineChanges(originalLines, translatedLines) {
     if (translatedLines[i] !== originalLines[i]) return true;
   }
   return false;
+}
+
+function finishBinary(bytes, isQuanX) {
+  if (isQuanX) {
+    $done({
+      bodyBytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+    });
+  } else {
+    $done({ body: bytes });
+  }
+}
+
+function attachModelBadgeToLines(originalLines, translatedLines, badge) {
+  if (!badge) return translatedLines;
+  const out = translatedLines.slice();
+  for (let i = 0; i < out.length; i++) {
+    const orig = String(originalLines[i] || "").trim();
+    if (orig && orig !== "♪" && out[i] && out[i] !== originalLines[i]) {
+      out[i] = out[i] + "  〔" + badge + "〕";
+      break;
+    }
+  }
+  return out;
+}
+
+function applyJsonBilingualLines(lineObjs, transMap, wasSyllableSynced, translatedLines) {
+  if (!Array.isArray(lineObjs)) return;
+  for (let i = 0; i < lineObjs.length; i++) {
+    const lineObj = lineObjs[i];
+    if (!lineObj) continue;
+    const orig = typeof lineObj.words === "string" ? lineObj.words : "";
+    const trimmedOrig = orig.trim();
+    const trans =
+      Array.isArray(translatedLines) && i < translatedLines.length
+        ? translatedLines[i]
+        : transMap.has(trimmedOrig)
+          ? transMap.get(trimmedOrig)
+          : orig;
+    const shouldAppend = Boolean(trimmedOrig && trimmedOrig !== "♪" && trans && trans !== orig);
+    if (shouldAppend) lineObj.words = orig + "\n" + trans;
+    if ((shouldAppend || wasSyllableSynced) && Array.isArray(lineObj.syllables)) {
+      lineObj.syllables = [];
+    }
+  }
 }
 
 async function resolveTranslatedLines(
@@ -1673,16 +1714,6 @@ async function resolveTranslatedLines(
   };
 }
 
-function finishBinary(bytes, isQuanX) {
-  if (isQuanX) {
-    $done({
-      bodyBytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
-    });
-  } else {
-    $done({ body: bytes });
-  }
-}
-
 function formatSummary(
   format,
   lang,
@@ -1735,40 +1766,6 @@ function formatModelBadge(providerName, cachedBy, sourceNote) {
   return isCached ? label + "·快取" : label;
 }
 
-function attachModelBadgeToLines(originalLines, translatedLines, badge) {
-  if (!badge) return translatedLines;
-  const out = translatedLines.slice();
-  for (let i = 0; i < out.length; i++) {
-    const orig = String(originalLines[i] || "").trim();
-    if (orig && orig !== "♪" && out[i] && out[i] !== originalLines[i]) {
-      out[i] = out[i] + "  〔" + badge + "〕";
-      break;
-    }
-  }
-  return out;
-}
-
-function applyJsonBilingualLines(lineObjs, transMap, wasSyllableSynced, translatedLines) {
-  if (!Array.isArray(lineObjs)) return;
-  for (let i = 0; i < lineObjs.length; i++) {
-    const lineObj = lineObjs[i];
-    if (!lineObj) continue;
-    const orig = typeof lineObj.words === "string" ? lineObj.words : "";
-    const trimmedOrig = orig.trim();
-    const trans =
-      Array.isArray(translatedLines) && i < translatedLines.length
-        ? translatedLines[i]
-        : transMap.has(trimmedOrig)
-          ? transMap.get(trimmedOrig)
-          : orig;
-    const shouldAppend = Boolean(trimmedOrig && trimmedOrig !== "♪" && trans && trans !== orig);
-    if (shouldAppend) lineObj.words = orig + "\n" + trans;
-    if ((shouldAppend || wasSyllableSynced) && Array.isArray(lineObj.syllables)) {
-      lineObj.syllables = [];
-    }
-  }
-}
-
 async function main() {
   const started = Date.now();
   const status = $response.status !== undefined ? $response.status : $response.statusCode;
@@ -1791,7 +1788,7 @@ async function main() {
     const clearedCount = clearLyricsCacheIfPresent();
     writeStore(CLEAR_CACHE_STATE_KEY, clearCacheToken);
     console.log("spotify-lyrics-lite: clearCache one-shot cleared " + clearedCount + " cached translation(s)");
-    notifyLyricsCacheCleared(clearedCount);
+    notifyLyricsCacheCleared(clearedCount, "Spotify 歌詞翻譯（輕量版）");
   }
   if (!cacheEnabled) clearLyricsCacheIfPresent();
 

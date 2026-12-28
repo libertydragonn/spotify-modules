@@ -14,7 +14,7 @@ Self-hosted, hardened Spotify proxy modules: `full` (ad removal), `lite` (lightw
 
 ## Quick subscription
 
-> **Release channel:** all subscription URLs and in-module `script-path` entries point to the **`stable`** branch (isolated from `main` development commits). Security-conscious users can replace `/stable/` with an immutable tag (e.g. `/v1.0.0/`) or a full 40-character commit SHA — see [Release channels & pinning (Traditional Chinese)](docs/security.md#發布通道與版本鎖定).
+> **Release channel & pinning:** The subscription URLs below track the rolling **`stable`** branch, while every manifest's internal `script-path` / `url` / `icon` is pinned by `npm run pin:release` to a **40-character Commit SHA** (verified byte-for-byte in CI). Do **not** simply replace `/stable/` with a Git tag — Git tags can be moved or deleted unless protected by Rulesets (**not immutable**), and older `v1.0.0` / `v1.1.0` manifests still pointed internal `script-path` entries to `/stable/`. For true end-to-end pinning of both manifest and scripts, use the **full 40-character release Commit SHA** links published on each GitHub Release page — see [Release channels & pinning (Traditional Chinese)](docs/security.md#發布通道與版本鎖定).
 
 ### `full` — ad removal (complete)
 

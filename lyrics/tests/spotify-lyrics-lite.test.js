@@ -536,22 +536,26 @@ test("pass-through on non-200, empty body, same language, vocalization-only, and
   assert.ok(allFail.logs.some((l) => l.includes("spotify-lyrics-lite: error all providers failed")));
 });
 
-test("all 4 lyrics-lite manifests point to stable channel script and match spotify hostnames", () => {
-  const expectedScript =
-    "https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/lyrics/scripts/spotify-lyrics-lite.js";
+test("all 4 lyrics-lite manifests pin script URL to a 40-char commit SHA and match spotify hostnames", () => {
+  const pinnedRe =
+    /https:\/\/raw\.githubusercontent\.com\/libertydragonn\/spotify-modules\/([0-9a-f]{40})\/lyrics\/scripts\/spotify-lyrics-lite\.js(?![\w.-])/;
   const files = [
     "spotify-lyrics-lite.module",
     "spotify-lyrics-lite.lpx",
     "spotify-lyrics-lite.conf",
     "spotify-lyrics-lite.stoverride",
   ];
+  const shas = new Set();
   for (const name of files) {
     const content = fs.readFileSync(path.join(LYRICS_DIR, name), "utf8");
-    assert.ok(content.includes(expectedScript), name + " must reference stable spotify-lyrics-lite.js");
+    const match = pinnedRe.exec(content);
+    assert.ok(match, name + " must pin spotify-lyrics-lite.js to a 40-char commit SHA");
+    shas.add(match[1]);
     assert.ok(!content.includes("geminiKey") && !content.includes("openai/gpt"), name + " must omit AI keys/models");
     assert.ok(content.includes("spclient.wg.spotify.com"), name + " must scope MITM to spclient");
     assert.ok(content.includes("16.1"), name + " must document iOS 16.1+ floor");
   }
+  assert.strictEqual(shas.size, 1, "all 4 lyrics-lite manifests must share the same pinned SHA");
 });
 
 (async () => {
