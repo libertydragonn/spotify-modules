@@ -3,7 +3,7 @@
 [← 返回 README](../README.md) · [English overview](../README.en.md)
 
 > [!IMPORTANT]
-> **僅支援 iOS / iPadOS（macOS 僅 Quantumult X 與 Shadowrocket 支援；不支援 Android、Windows 或網頁版 Spotify），且必須開啟 MITM HTTPS 解密並連接代理節點才能使用。**
+> **僅支援 Apple 平台（iOS / iPadOS / macOS；不支援 Android、Windows 或網頁版 Spotify），且必須開啟 MITM HTTPS 解密並連接代理節點才能使用。**（實機驗證以 iOS 為主；Surge 與 Stash 皆有獨立 macOS 版本，Loon 的 macOS 版尚在測試中可能不穩定。）
 
 ## 風險與免責聲明
 
@@ -78,15 +78,15 @@ anytls=example.com:443, password=pwd, over-tls=true, tls-host=apple.com, udp-rel
 
 ## 支援平台與代理用戶端
 
-本倉庫僅支援 **iOS / iPadOS** 平台，**macOS 僅 Quantumult X 與 Shadowrocket 支援**（不支援 Android、Windows 或網頁版 Spotify）。下列 App 皆需於非中國大陸區 Apple App Store 下載：
+本倉庫僅支援 **iOS / iPadOS / macOS**（**不支援 Android、Windows 或網頁版 Spotify**；實機驗證以 iOS 為主）。iOS／iPadOS 版皆需於非中國大陸區 Apple App Store 下載；**Surge** 與 **Stash** 另有官網獨立 macOS 版，**Loon** 的 macOS 版（[Loon4Mac](https://github.com/Loon0x00/Loon4Mac)）目前仍在測試階段、可能尚不穩定：
 
-| 代理用戶端 | 支援平台 | 支援格式與模組 | 實機測試狀態 | App Store 連結 |
+| 代理用戶端 | 支援平台 | 支援格式與模組 | 實機測試狀態 | 下載連結 |
 | :--- | :--- | :--- | :--- | :--- |
-| Shadowrocket | iOS / iPadOS / macOS | `.module`（`full` / `lite` / `lyrics`） | 已實機測試可用 | [App Store](https://apps.apple.com/app/id932747118) |
-| Surge | iOS / iPadOS | `.module`（`full` / `lite` / `lyrics`） | 已實機測試可用 | [App Store](https://apps.apple.com/app/id1442620678) |
-| Loon | iOS / iPadOS | `.lpx` / `.plugin`（`full` / `lite` / `lyrics`） | 已實機測試可用 | [App Store](https://apps.apple.com/app/id1373567447) |
-| Quantumult X | iOS / iPadOS / macOS | `.conf`（`lite` / `lyrics`） | 已實機測試可用 | [App Store](https://apps.apple.com/app/id1443988620) |
-| Stash | iOS / iPadOS | `.stoverride`（`lite` / `lyrics`） | 已實機測試可用 | [App Store](https://apps.apple.com/app/id1596063349) |
+| Shadowrocket | iOS / iPadOS / macOS | `.module`（`full` / `lite` / `lyrics`） | 已實機測試可用（iOS） | [App Store](https://apps.apple.com/app/id932747118) |
+| Surge | iOS / iPadOS / macOS（獨立版） | `.module`（`full` / `lite` / `lyrics`） | 已實機測試可用（iOS） | [App Store](https://apps.apple.com/app/id1442620678) · [macOS](https://nssurge.com/) |
+| Loon | iOS / iPadOS / macOS（測試版，可能不穩定） | `.lpx` / `.plugin`（`full` / `lite` / `lyrics`） | 已實機測試可用（iOS） | [App Store](https://apps.apple.com/app/id1373567447) · [Loon4Mac](https://github.com/Loon0x00/Loon4Mac) |
+| Quantumult X | iOS / iPadOS / macOS | `.conf`（`lite` / `lyrics`） | 已實機測試可用（iOS） | [App Store](https://apps.apple.com/app/id1443988620) |
+| Stash | iOS / iPadOS / macOS（獨立版） | `.stoverride`（`lite` / `lyrics`） | 已實機測試可用（iOS） | [App Store](https://apps.apple.com/app/id1596063349) · [macOS](https://stash.ws/macos) |
 
 ## 接下來
 

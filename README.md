@@ -8,7 +8,7 @@
 > **免責聲明（請先閱讀，風險自負）**：`full` 與 `lite` 透過修改 Spotify 帳號屬性、攔截並改寫 App 回應來移除廣告或調整功能。這類做法可能違反 Spotify 的服務條款（Terms of Service），存在**帳號被限制、停用、封鎖或功能突然失效**的風險；使用本專案即表示你了解並自行承擔所有後果。本專案與 Spotify 及任何代理工具開發商無關，不提供任何明示或默示的保證。若你不願承擔風險，請勿安裝 `full`／`lite`；正版 Premium 帳號通常不需要它們。詳見 [風險與免責聲明](docs/install.md#風險與免責聲明)。
 
 > [!IMPORTANT]
-> **使用門檻（平台限制）**：僅支援 **iOS / iPadOS**（macOS 僅 Quantumult X 與 Shadowrocket 支援；**不支援 Android、Windows 或網頁版 Spotify**）。必須開啟 **MITM HTTPS 解密**（安裝並信任 CA 憑證）並連接**代理節點**才能使用（**Loon 用戶注意**：除了 MITM 與外掛開關，還必須開啟全域**腳本（Script）**與**重寫（Rewrite）**總開關）。`full` 與 `lite` 請**擇一啟用**；正版 Premium 帳號通常不需啟用去廣告模組。詳見 **[使用前提與平台支援](docs/install.md)**。
+> **使用門檻（平台限制）**：僅支援 **iOS / iPadOS / macOS**（Surge 與 Stash 皆有獨立 macOS 版，Loon 的 [Loon4Mac](https://github.com/Loon0x00/Loon4Mac) 尚在測試可能不穩定；實機驗證以 iOS 為主；**不支援 Android、Windows 或網頁版 Spotify**）。必須開啟 **MITM HTTPS 解密**（安裝並信任 CA 憑證）並連接**代理節點**才能使用（**Loon 用戶注意**：除了 MITM 與外掛開關，還必須開啟全域**腳本（Script）**與**重寫（Rewrite）**總開關）。`full` 與 `lite` 請**擇一啟用**；正版 Premium 帳號通常不需啟用去廣告模組。詳見 **[使用前提與平台支援](docs/install.md)**。
 
 **省電與效能提醒**：正版 Premium 帳號請停用 `full`／`lite`（僅開 `lyrics`）；若遇發熱或耗電，請保持 `cache=true`、關閉代理 App 除錯日誌與 Mux，並依 [省電與效能](docs/performance.md) 逐項排查。
 
