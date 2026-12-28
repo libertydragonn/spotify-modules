@@ -5745,6 +5745,48 @@ async function runTests() {
     assert.strictEqual(replayLast.requests.length, 0, "song 19 must still hit cache after 2 days");
   });
 
+  await test("Quantumult X $prefs configures lang and mode when $argument is absent, while $argument takes precedence", async () => {
+    const song = makeColorLyrics({ language: "en", lines: [makeLine(0, "Hello world")] });
+    const store = {
+      spotify_lyrics_lang: "ja",
+      spotify_lyrics_mode: "native",
+      spotify_lyrics_cache: "false",
+    };
+    let capturedTl = "";
+    const rPrefs = await runScript({
+      quanX: true,
+      store,
+      body: song,
+      translateHandler: (req, q) => {
+        const m = /[?&]tl=([^&]+)/.exec(req.url);
+        capturedTl = m ? decodeURIComponent(m[1]) : "";
+        return { status: 200, body: defaultGoogleBody(req.provider, q, () => "こんにちは世界") };
+      },
+    });
+    assert.strictEqual(capturedTl, "ja");
+    const decPrefs = decodeColorLyrics(Buffer.from(rPrefs.result.bodyBytes));
+    assert.strictEqual(decPrefs.showTranslation, 1, "native mode from $prefs should set showTranslation=1");
+    assert.strictEqual(decPrefs.alternatives.length, 1);
+    assert.strictEqual(decPrefs.alternatives[0].language, "ja");
+    assert.deepStrictEqual(decPrefs.alternatives[0].lines, ["こんにちは世界"]);
+
+    let overrideTl = "";
+    const rOverride = await runScript({
+      quanX: true,
+      store,
+      body: song,
+      argument: "lang=zh-TW&mode=bilingual&cache=false",
+      translateHandler: (req, q) => {
+        const m = /[?&]tl=([^&]+)/.exec(req.url);
+        overrideTl = m ? decodeURIComponent(m[1]) : "";
+        return { status: 200, body: defaultGoogleBody(req.provider, q, () => "哈囉世界") };
+      },
+    });
+    assert.strictEqual(overrideTl, "zh-TW");
+    const decOverride = decodeColorLyrics(Buffer.from(rOverride.result.bodyBytes));
+    assert.strictEqual(decOverride.lines[0].words, "Hello world\n哈囉世界");
+  });
+
   console.log(passed + " tests passed");
 }
 

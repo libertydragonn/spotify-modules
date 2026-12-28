@@ -136,7 +136,7 @@ const AI_LATENCY_BUCKET_MS = 250;
 // Bump SCRIPT_VERSION on every behavior change: stored AI cooldowns from an older script (or from a
 // different provider/model configuration) are ignored automatically, so updating the module never
 // leaves the user stuck on a stale cooldown unless they explicitly want to keep it.
-const SCRIPT_VERSION = "2026-12-27.13";
+const SCRIPT_VERSION = "2026-12-28.1";
 const AI_STATE_SCHEMA = 2;
 const AI_COOLDOWN_MS = 5 * 60 * 1000;
 const AI_OPENROUTER_429_COOLDOWN_MS = 60 * 1000;
@@ -740,14 +740,18 @@ function readConfigSecret(argName, storeKey) {
 }
 
 function resolveTargetLang() {
-  const raw = readRawArgument("lang");
-  if (LANG_RE.test(raw)) return raw;
+  const fromArg = readRawArgument("lang");
+  if (LANG_RE.test(fromArg)) return fromArg;
+  const fromStore = cleanOptionalValue(readStore("spotify_lyrics_lang"));
+  if (LANG_RE.test(fromStore)) return fromStore;
   return DEFAULT_LANG;
 }
 
 function resolveMode() {
-  const lower = readRawArgument("mode").toLowerCase();
-  if (lower === "bilingual" || lower === "native") return lower;
+  const fromArg = readRawArgument("mode").toLowerCase();
+  if (fromArg === "bilingual" || fromArg === "native") return fromArg;
+  const fromStore = cleanOptionalValue(readStore("spotify_lyrics_mode")).toLowerCase();
+  if (fromStore === "bilingual" || fromStore === "native") return fromStore;
   return DEFAULT_MODE;
 }
 

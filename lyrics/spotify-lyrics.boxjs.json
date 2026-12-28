@@ -1,0 +1,263 @@
+{
+  "id": "libertydragonn.spotify-modules.sub",
+  "name": "Spotify Lyrics Translation",
+  "author": "@libertydragonn",
+  "icon": "https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/icons/spotify.png",
+  "repo": "https://github.com/libertydragonn/spotify-modules",
+  "apps": [
+    {
+      "id": "spotify_lyrics",
+      "name": "Spotify 歌詞翻譯",
+      "keys": [
+        "spotify_lyrics_lang",
+        "spotify_lyrics_mode",
+        "spotify_lyrics_show_model",
+        "spotify_lyrics_cache",
+        "spotify_lyrics_clear_cache",
+        "spotify_lyrics_reset_ai",
+        "spotify_lyrics_strict_model",
+        "spotify_lyrics_ai_order",
+        "spotify_lyrics_use_gemini",
+        "spotify_lyrics_gemini_key",
+        "spotify_lyrics_gemini_model",
+        "spotify_lyrics_use_deepseek",
+        "spotify_lyrics_deepseek_key",
+        "spotify_lyrics_deepseek_model",
+        "spotify_lyrics_use_grok",
+        "spotify_lyrics_grok_key",
+        "spotify_lyrics_grok_model",
+        "spotify_lyrics_use_vercel",
+        "spotify_lyrics_vercel_key",
+        "spotify_lyrics_vercel_model",
+        "spotify_lyrics_use_openrouter",
+        "spotify_lyrics_openrouter_key",
+        "spotify_lyrics_openrouter_model",
+        "spotify_lyrics_use_cloudflare",
+        "spotify_lyrics_cf_account_id",
+        "spotify_lyrics_cf_token",
+        "spotify_lyrics_cf_model"
+      ],
+      "settings": [
+        {
+          "id": "spotify_lyrics_lang",
+          "name": "目標語言（lang）",
+          "val": "zh-TW",
+          "type": "selects",
+          "items": [
+            { "key": "zh-TW", "label": "繁體中文（zh-TW）" },
+            { "key": "zh-CN", "label": "簡體中文（zh-CN）" },
+            { "key": "en", "label": "English（en）" },
+            { "key": "ja", "label": "日本語（ja）" },
+            { "key": "ko", "label": "한국어（ko）" },
+            { "key": "fr", "label": "Français（fr）" },
+            { "key": "de", "label": "Deutsch（de）" },
+            { "key": "es", "label": "Español（es）" }
+          ],
+          "desc": "翻譯目標語言代碼，預設 zh-TW"
+        },
+        {
+          "id": "spotify_lyrics_mode",
+          "name": "顯示模式（mode）",
+          "val": "bilingual",
+          "type": "selects",
+          "items": [
+            { "key": "bilingual", "label": "雙語內嵌（bilingual，推薦）" },
+            { "key": "native", "label": "Spotify 原生選單（native）" }
+          ],
+          "desc": "預設 bilingual 雙語內嵌顯示"
+        },
+        {
+          "id": "spotify_lyrics_show_model",
+          "name": "顯示翻譯模型標籤",
+          "val": false,
+          "type": "boolean",
+          "desc": "在第一句譯文尾端標註實際模型與快取狀態（腳本未設定時預設 false）"
+        },
+        {
+          "id": "spotify_lyrics_cache",
+          "name": "啟用翻譯快取（7 天）",
+          "val": true,
+          "type": "boolean",
+          "desc": "關閉後不使用並自動清除腳本快取 spotify_lyrics_cache_v1"
+        },
+        {
+          "id": "spotify_lyrics_clear_cache",
+          "name": "一次性清除歌詞快取（clearCache）",
+          "val": "",
+          "type": "text",
+          "placeholder": "true 或任意新字串",
+          "desc": "填入 true 或新字串，下次歌詞請求清一次快取（不關閉快取）"
+        },
+        {
+          "id": "spotify_lyrics_reset_ai",
+          "name": "一次性重置 AI 冷卻與延遲（resetAi）",
+          "val": "",
+          "type": "text",
+          "placeholder": "true 或任意新字串",
+          "desc": "填入 true 或新字串，下次歌詞請求清除 AI 冷卻狀態與延遲歷史"
+        },
+        {
+          "id": "spotify_lyrics_strict_model",
+          "name": "嚴格指定模型模式（strictModel）",
+          "val": false,
+          "type": "boolean",
+          "desc": "開啟且至少填寫一個模型欄位時，只允許指定模型，失敗保留原文不退回 Google"
+        },
+        {
+          "id": "spotify_lyrics_ai_order",
+          "name": "自訂供應商順序（aiOrder）",
+          "val": "",
+          "type": "text",
+          "placeholder": "例：vercel,grok",
+          "desc": "留空用預設順序；填入逗號分隔清單只使用列出的供應商"
+        },
+        {
+          "id": "spotify_lyrics_use_gemini",
+          "name": "啟用 Google Gemini",
+          "val": true,
+          "type": "boolean",
+          "desc": "關閉可暫停 Gemini 而不必刪除 Key"
+        },
+        {
+          "id": "spotify_lyrics_gemini_key",
+          "name": "Gemini API Key",
+          "val": "",
+          "type": "text",
+          "placeholder": "AIza...",
+          "desc": "Google AI Studio API Key（選填）"
+        },
+        {
+          "id": "spotify_lyrics_gemini_model",
+          "name": "Gemini 指定模型",
+          "val": "",
+          "type": "text",
+          "placeholder": "留空用預設鏈",
+          "desc": "填寫後只使用該模型（不退回 Google）"
+        },
+        {
+          "id": "spotify_lyrics_use_deepseek",
+          "name": "啟用官方 DeepSeek API",
+          "val": true,
+          "type": "boolean",
+          "desc": "關閉可暫停官方 DeepSeek 而不必刪除 Key"
+        },
+        {
+          "id": "spotify_lyrics_deepseek_key",
+          "name": "DeepSeek API Key",
+          "val": "",
+          "type": "text",
+          "placeholder": "sk-...",
+          "desc": "platform.deepseek.com API Key（付費餘額制，選填）"
+        },
+        {
+          "id": "spotify_lyrics_deepseek_model",
+          "name": "DeepSeek 指定模型",
+          "val": "",
+          "type": "text",
+          "placeholder": "留空用 deepseek-flash",
+          "desc": "填寫後只使用該模型（不退回 Google）"
+        },
+        {
+          "id": "spotify_lyrics_use_grok",
+          "name": "啟用官方 Grok API",
+          "val": true,
+          "type": "boolean",
+          "desc": "關閉可暫停官方 Grok 而不必刪除 Key"
+        },
+        {
+          "id": "spotify_lyrics_grok_key",
+          "name": "Grok API Key",
+          "val": "",
+          "type": "text",
+          "placeholder": "xai-...",
+          "desc": "console.x.ai API Key（所有付費方案含 Plus 計入每週 included usage，選填）"
+        },
+        {
+          "id": "spotify_lyrics_grok_model",
+          "name": "Grok 指定模型",
+          "val": "",
+          "type": "text",
+          "placeholder": "留空用 grok-4.3",
+          "desc": "填寫後只使用該模型（不退回 Google）"
+        },
+        {
+          "id": "spotify_lyrics_use_vercel",
+          "name": "啟用 Vercel AI Gateway",
+          "val": true,
+          "type": "boolean",
+          "desc": "關閉可暫停 Vercel 而不必刪除 Key"
+        },
+        {
+          "id": "spotify_lyrics_vercel_key",
+          "name": "Vercel AI Gateway API Key",
+          "val": "",
+          "type": "text",
+          "placeholder": "vck_...",
+          "desc": "Free-Tier 每月含 $5 額度（選填）"
+        },
+        {
+          "id": "spotify_lyrics_vercel_model",
+          "name": "Vercel 指定模型",
+          "val": "",
+          "type": "text",
+          "placeholder": "留空用預設鏈",
+          "desc": "填寫後只使用該模型，避免高價模型如 openai/gpt-4o"
+        },
+        {
+          "id": "spotify_lyrics_use_openrouter",
+          "name": "啟用 OpenRouter",
+          "val": true,
+          "type": "boolean",
+          "desc": "關閉可暫停 OpenRouter 而不必刪除 Key"
+        },
+        {
+          "id": "spotify_lyrics_openrouter_key",
+          "name": "OpenRouter API Key",
+          "val": "",
+          "type": "text",
+          "placeholder": "sk-or-v1-...",
+          "desc": "OpenRouter API Key（選填）"
+        },
+        {
+          "id": "spotify_lyrics_openrouter_model",
+          "name": "OpenRouter 指定模型",
+          "val": "",
+          "type": "text",
+          "placeholder": "留空用免費接替鏈",
+          "desc": "留空或設 google/gemma-4-26b-a4b-it:free 走 3 模型免費鏈"
+        },
+        {
+          "id": "spotify_lyrics_use_cloudflare",
+          "name": "啟用 Cloudflare Workers AI",
+          "val": true,
+          "type": "boolean",
+          "desc": "關閉可暫停 Cloudflare 而不必刪除憑證"
+        },
+        {
+          "id": "spotify_lyrics_cf_account_id",
+          "name": "Cloudflare Account ID",
+          "val": "",
+          "type": "text",
+          "placeholder": "32 位 hex",
+          "desc": "需與 API Token 同時填寫"
+        },
+        {
+          "id": "spotify_lyrics_cf_token",
+          "name": "Cloudflare API Token",
+          "val": "",
+          "type": "text",
+          "placeholder": "Token",
+          "desc": "Workers AI API Token（選填）"
+        },
+        {
+          "id": "spotify_lyrics_cf_model",
+          "name": "Cloudflare 指定模型",
+          "val": "",
+          "type": "text",
+          "placeholder": "留空用 @cf/meta/llama-3.3-70b-instruct-fp8-fast",
+          "desc": "填寫後只使用該模型"
+        }
+      ]
+    }
+  ]
+}

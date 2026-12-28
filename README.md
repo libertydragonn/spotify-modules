@@ -45,6 +45,8 @@
 | Quantumult X (`.conf`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/spotify-lyrics.conf` |
 | Stash (`.stoverride`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/spotify-lyrics.stoverride` |
 
+> **Quantumult X 用戶**：`.conf` 請加到「重寫 → 規則資源」（勿匯入完整配置文件）；AI 金鑰與開關可使用倉庫內建的**自託管 HTTP Backend 本機設定頁**或 **BoxJs 訂閱**，步驟見 [設定與排查（QX）](docs/lyrics-setup.md#設定方式)。
+
 ## 文件導覽
 
 | 文件 | 內容 |
@@ -58,7 +60,7 @@
 | **[安全性強化與建置](docs/security.md)** | 供應鏈與混淆移除、MITM 正則、Premium 保護、建置與測試 |
 
 > [!NOTE]
-> **相容性**：**Loon 與 Shadowrocket 已實機測試確認可用**；目前對照 **Spotify iOS 9.2.x**（`lyrics` 已於 Spotify 9.2.10／App 9.2.10.3040／iOS 27.3.1 實機驗證；Surge／Quantumult X／Stash 為格式相容、未逐一實機測試）。Spotify 後端更新可能造成欄位找不到或功能失效；遇到問題請先查看 [相容性與已驗證版本](docs/install.md#相容性與已驗證版本)，回報時附上 Spotify App 版本與日誌即可。
+> **相容性**：**Loon、Shadowrocket 與 Surge 已實機測試確認可用**；目前對照 **Spotify iOS 9.2.x**（`lyrics` 已於 Spotify 9.2.10／App 9.2.10.3040／iOS 27.3.1 實機驗證；Quantumult X／Stash 為格式相容、未逐一實機測試）。Spotify 後端更新可能造成欄位找不到或功能失效；遇到問題請先查看 [相容性與已驗證版本](docs/install.md#相容性與已驗證版本)，回報時附上 Spotify App 版本與日誌即可。
 
 ## 建置與測試
 
