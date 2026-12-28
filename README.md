@@ -62,7 +62,7 @@
 | **[安全性強化與建置](docs/security.md)** | 供應鏈與混淆移除、MITM 正則、Premium 保護、建置與測試 |
 
 > [!NOTE]
-> **相容性**：**Loon、Shadowrocket、Surge 與 Quantumult X 已實機測試確認可用**；目前對照 **Spotify iOS 9.2.x**（`lyrics` 已於 Spotify 9.2.10／App 9.2.10.3040／iOS 27.3.1 實機驗證；Stash 為格式相容、未實機測試）。Spotify 後端更新可能造成欄位找不到或功能失效；遇到問題請先查看 [相容性與已驗證版本](docs/install.md#相容性與已驗證版本)，回報時附上 Spotify App 版本與日誌即可。
+> **相容性**：**全 5 款支援的代理用戶端（Loon、Shadowrocket、Surge、Quantumult X 與 Stash）皆已實機測試確認可用**；目前對照 **Spotify iOS 9.2.x**（`lyrics` 已於 Spotify 9.2.10／App 9.2.10.3040／iOS 27.3.1 實機驗證）。Spotify 後端更新可能造成欄位找不到或功能失效；遇到問題請先查看 [相容性與已驗證版本](docs/install.md#相容性與已驗證版本)，回報時附上 Spotify App 版本與日誌即可。
 
 ## 建置與測試
 

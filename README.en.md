@@ -64,7 +64,7 @@ Works out of the box with **no API key** using multi-endpoint Google Translate, 
 | [Security & build](docs/security.md) | Hardening, MITM rules, build and tests |
 
 > [!NOTE]
-> **Compatibility:** **Tested and confirmed working on Loon, Shadowrocket, Surge, and Quantumult X.** The current target is **Spotify iOS 9.2.x** (`lyrics` verified on a real device with Spotify 9.2.10 / app 9.2.10.3040 / iOS 27.3.1; Stash is supported by format and unit tests). Spotify backend changes may break field parsing or features; see [Compatibility & verified versions (Traditional Chinese)](docs/install.md#相容性與已驗證版本). When reporting an issue, include your Spotify app version and the relevant module log lines (never share API keys).
+> **Compatibility:** **Tested and confirmed working on all five supported clients: Loon, Shadowrocket, Surge, Quantumult X, and Stash.** The current target is **Spotify iOS 9.2.x** (`lyrics` verified on real devices with Spotify 9.2.10 / app 9.2.10.3040 / iOS 27.3.1). Spotify backend changes may break field parsing or features; see [Compatibility & verified versions (Traditional Chinese)](docs/install.md#相容性與已驗證版本). When reporting an issue, include your Spotify app version and the relevant module log lines (never share API keys).
 
 ## Build & test
 
