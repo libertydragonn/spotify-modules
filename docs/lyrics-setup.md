@@ -35,26 +35,26 @@
 ### Loon / Stash / Quantumult X
 
 - **Loon**：外掛參數使用**原生 iOS 開關按鈕（`switch`）**管理 `showModel`、`cache`、`clearCache`、`resetAi`、`strictModel`、`useGemini`、`useDeepseek`、`useGrok`、`useVercel`、`useOpenrouter`、`useCloudflare`（可一鍵切換而不清空 Key），並支援填入 `geminiKey`、`deepseekKey`、`grokKey`、`vercelKey`、`openrouterKey` 等，以及選填的 `geminiModel`、`deepseekModel`、`grokModel`、`vercelModel`、`openrouterModel`、`cfModel`。**注意**：除了開啟外掛與 MITM 外，還必須開啟 Loon 全域的 **MITM、腳本（Script）、重寫（Rewrite）** 總開關並重連 VPN。
-- **Stash（5.0+ 推薦，原生參數表單，更新覆寫不會遺失 Key）**：安裝或更新 `spotify-lyrics.stoverride` 後，在覆寫詳情點 **「參數」**，即可直接以原生下拉選單、開關（`switch`）與輸入框設定 `lang`／`mode`／AI Key／獨立開關／模型／`aiOrder`／`clearCache`／`resetAi`，按 **「儲存並套用」** 立即生效（參數僅存於本機、不會隨覆寫匯出）。同時確認 Stash 已啟用 **HTTPS 解密（MITM）** 並信任 CA 憑證。若為 Stash 5.0 以下舊版，可升級至 5.0+ 或透過 BoxJs 訂閱 `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/spotify-lyrics.boxjs.json`（未展開參數時腳本會自動回退讀取 `$persistentStore`）。
+- **Stash（5.0+ 推薦，原生參數表單，更新覆寫不會遺失 Key）**：安裝或更新 `spotify-lyrics.stoverride` 後，在覆寫詳情點 **「參數」**，即可直接以原生下拉選單、開關（`switch`）與輸入框設定 `lang`／`mode`／AI Key／獨立開關／模型／`aiOrder`／`clearCache`／`resetAi`，按 **「儲存並套用」** 立即生效（參數僅存於本機、不會隨覆寫匯出）。同時確認 Stash 已啟用 **HTTPS 解密（MITM）** 並信任 CA 憑證。若為 Stash 5.0 以下舊版，可升級至 5.0+ 或透過 BoxJs 訂閱 `https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/lyrics/spotify-lyrics.boxjs.json`（未展開參數時腳本會自動回退讀取 `$persistentStore`）。
 - **Quantumult X**：
-  1. **正確匯入位置**：到 **重寫 → 規則資源 → `+`** 加入 `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/spotify-lyrics.conf`（**不要**匯入到「配置文件 → 下載配置」，否則會報 `hostname = ...` 語法錯誤）。接著打開 **「重寫」** 與 **「MitM」** 兩個總開關，並生成／信任 MitM CA 證書。若代理節點訂閱（例如 `hy2://`、Clash、Surge 或 Base64）匯入失敗，請見 [Quantumult X 匯入節點與訂閱連結注意事項](install.md#quantumult-x-匯入節點與訂閱連結注意事項)。
+  1. **正確匯入位置**：到 **重寫 → 規則資源 → `+`** 加入 `https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/lyrics/spotify-lyrics.conf`（**不要**匯入到「配置文件 → 下載配置」，否則會報 `hostname = ...` 語法錯誤）。接著打開 **「重寫」** 與 **「MitM」** 兩個總開關，並生成／信任 MitM CA 證書。若代理節點訂閱（例如 `hy2://`、Clash、Surge 或 Base64）匯入失敗，請見 [Quantumult X 匯入節點與訂閱連結注意事項](install.md#quantumult-x-匯入節點與訂閱連結注意事項)。
   2. **方式一：自託管本機設定頁（推薦，零第三方依賴）**：QX 的 `.conf` 沒有圖形參數介面，本倉庫提供零依賴 `HTTP Backend` 設定頁。可用介面新增或直接編輯配置文件：
      - **介面新增（HTTP Backend → 新增）欄位填寫**：
        - **標籤**：`Spotify Lyrics Settings`（或任意易辨識名稱）
        - **主機名**：**留空不填**（走本機 `127.0.0.1`；不要填其他網域，否則會被腳本的本機安全檢查攔截）
        - **處理請求的路徑 `*`**：`^/spotify-lyrics/?`
-       - **腳本路徑 `*`**：直接貼上 `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/scripts/spotify-lyrics-qx-ui.js`（**不要**點右邊的「本地」按鈕）
+       - **腳本路徑 `*`**：直接貼上 `https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/lyrics/scripts/spotify-lyrics-qx-ui.js`（**不要**點右邊的「本地」按鈕）
        - 點右上角 `✓` 儲存，返回確認 **HTTP Backend 總開關**、剛新增的項目與 **QX VPN** 皆為開啟狀態。
      - **或手動編輯配置文件 `[http_backend]`**：
 
        ```ini
        [http_backend]
-       https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/scripts/spotify-lyrics-qx-ui.js, tag=Spotify Lyrics Settings, path=^/spotify-lyrics/?, enabled=true
+       https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/lyrics/scripts/spotify-lyrics-qx-ui.js, tag=Spotify Lyrics Settings, path=^/spotify-lyrics/?, enabled=true
        ```
 
      開啟 QX 與 HTTP Backend 後，用 Safari 開啟 `http://127.0.0.1:9999/spotify-lyrics/`（若在 QX 的 HTTP Backend 頁面改過埠號，請將 `9999` 換成自訂埠號），即可像 Loon 一樣設定 `lang`／`mode`／AI Key／獨立開關／模型、檢視快取與冷卻狀態、一鍵清快取或重置 AI 冷卻。金鑰只寫入 `$prefs` 並做遮罩顯示（不回顯明文），僅允許本機 `Host` 與 CSRF Token 驗證的請求。設定完成後，確認 **重寫** 與 **MitM** 總開關已開啟，再於 Spotify 播一首**未快取過的新外語歌**（或先清除 Spotify 快取）測試。
   3. **方式二：BoxJs 訂閱（選用）**：若你已安裝 BoxJs，可訂閱：
-     `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/spotify-lyrics.boxjs.json`
+     `https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/lyrics/spotify-lyrics.boxjs.json`
   4. **方式三：手動寫入 `$prefs` 鍵名**：
      - 語言／模式：`spotify_lyrics_lang`、`spotify_lyrics_mode`（`$argument` 優先，未傳時讀取 `$prefs`）。
      - 金鑰：`spotify_lyrics_gemini_key`、`spotify_lyrics_deepseek_key`、`spotify_lyrics_grok_key`、`spotify_lyrics_vercel_key`、`spotify_lyrics_openrouter_key`、`spotify_lyrics_cf_account_id`、`spotify_lyrics_cf_token`。

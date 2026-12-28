@@ -14,14 +14,16 @@ Self-hosted, hardened Spotify proxy modules: `full` (ad removal), `lite` (lightw
 
 ## Quick subscription
 
+> **Release channel:** all subscription URLs and in-module `script-path` entries point to the **`stable`** branch (isolated from `main` development commits). Security-conscious users can replace `/stable/` with an immutable tag (e.g. `/v1.0.0/`) or a full 40-character commit SHA — see [Release channels & pinning (Traditional Chinese)](docs/security.md#發布通道與版本鎖定).
+
 ### `full` — ad removal (complete)
 
 Removes playback, home, search, and scrolling ads; supports newer Spotify settings endpoints (9.1.98+); optional Podcast recommendation hiding. Genuine Premium accounts are passed through automatically. Details: [full / lite modules (Traditional Chinese)](docs/modules.md#full-完整去廣告版).
 
 | Client | Subscription URL |
 | :--- | :--- |
-| Surge / Shadowrocket (`.module`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/full/spotify-vip.module` |
-| Loon (`.lpx`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/full/spotify-vip.lpx` |
+| Surge / Shadowrocket (`.module`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/full/spotify-vip.module` |
+| Loon (`.lpx`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/full/spotify-vip.lpx` |
 
 ### `lite` — lightweight
 
@@ -29,10 +31,10 @@ Only adjusts account attributes and fixes artist/album list presentation; small 
 
 | Client | Subscription URL |
 | :--- | :--- |
-| Surge / Shadowrocket (`.module`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lite/spotify.module` |
-| Loon (`.plugin`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lite/spotify.plugin` |
-| Quantumult X (`.conf`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lite/spotify.conf` |
-| Stash (`.stoverride`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lite/spotify.stoverride` |
+| Surge / Shadowrocket (`.module`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/lite/spotify.module` |
+| Loon (`.plugin`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/lite/spotify.plugin` |
+| Quantumult X (`.conf`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/lite/spotify.conf` |
+| Stash (`.stoverride`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/lite/spotify.stoverride` |
 
 ### `lyrics` — Spotify lyrics translation
 
@@ -40,10 +42,10 @@ Works out of the box with **no API key** using multi-endpoint Google Translate, 
 
 | Client | Subscription URL |
 | :--- | :--- |
-| Surge / Shadowrocket (`.module`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/spotify-lyrics.module` |
-| Loon (`.lpx`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/spotify-lyrics.lpx` |
-| Quantumult X (`.conf`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/spotify-lyrics.conf` |
-| Stash (`.stoverride`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/spotify-lyrics.stoverride` |
+| Surge / Shadowrocket (`.module`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/lyrics/spotify-lyrics.module` |
+| Loon (`.lpx`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/lyrics/spotify-lyrics.lpx` |
+| Quantumult X (`.conf`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/lyrics/spotify-lyrics.conf` |
+| Stash (`.stoverride`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/lyrics/spotify-lyrics.stoverride` |
 
 > **Quantumult X users:** add `.conf` under **Rewrite → Resource** (not as a full profile). Use the built-in **self-hosted HTTP Backend settings page** or **BoxJs subscription** to configure AI keys and toggles — see [Setup & troubleshooting (Traditional Chinese)](docs/lyrics-setup.md#設定方式). For non-QX-native proxy node subscriptions (Clash / Surge / Base64 / `hy2://`), configure `resource_parser_url` first — see [QX node & subscription notes (Traditional Chinese)](docs/install.md#quantumult-x-匯入節點與訂閱連結注意事項).
 >
@@ -74,6 +76,7 @@ Zero dependencies; no `npm install` required:
 npm run build
 npm test
 npm run check:links
+npm run check:release
 ```
 
 ## License & credits

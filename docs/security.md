@@ -4,7 +4,7 @@
 
 ## 已執行的安全性強化
 
-1. **消除第三方供應鏈風險**：所有 `script-path`、`url`、`icon`、`homepage`、`openUrl` 皆改指向本倉庫 `libertydragonn/spotify-modules`，並移除 `lite/spotify.module` 的 `script-update-interval=0`（加上 `timeout=10`）。
+1. **消除第三方供應鏈風險與隔離開發分支**：所有 `script-path`、`url`、`icon`、`homepage`、`openUrl` 皆改指向本倉庫 `libertydragonn/spotify-modules` 的 **`stable`** 穩定分支（與 `main` 日常開發提交隔離），並移除 `lite/spotify.module` 的 `script-update-interval=0`（加上 `timeout=10`）。
 2. **移除壓縮混淆與內嵌程式庫**：
    - `full/tools/build-spotify.mjs` 移除 `terser` 依賴，`full/scripts/spot-proto-ev3.js` 改以未壓縮可讀 JS 產出並附 `full/src/proto.js` SHA-256；兩份設定快照以無損共享表與版本差異結構（`SNAPSHOT_BUNDLE`）打包並於建置時執行完整往返驗證，體積由約 405 KB 縮至約 146 KB（約 -64%），輸出位元組與原始快照完全一致。
    - `lite/scripts/spotify-proto.js` 以零依賴、可讀的 wire-format protobuf 實作取代原本內嵌的 63 KB 壓縮 `protobuf.js`，並移除 `$notification.post` URL 洩漏與當機問題。
@@ -20,6 +20,33 @@
    - `full/spotify-vip.module` 補齊 `#!arguments=hide_podcast_recs:false`、將 `/gabo-receiver-service` 改為零 JS 原生 `reject-200`（`spot-gabo.js` 亦移除 `alt-svc: h3` 標頭）、將回應腳本緩衝上限收緊為 `max-size=2097152`（2 MB，同步套用於 `lite/spotify.module`）並移除 `header-del if-none-match` 多餘單引號；`full/scripts/spot-NoHomeAd.js` 同時安全支援 Loon 物件與 Surge/Shadowrocket 字串 `$argument`。
    - `lite/scripts/spotify-json.js` 僅在 Spotify 主機移除 `:443` 並僅替換查詢參數 `platform=iphone`；`lite/scripts/spotify-qx-header.js` 改為複製 headers 並以不分大小寫刪除 `If-None-Match`。
    - `lyrics/scripts/spotify-lyrics.js` 對 `lang` 與 `mode` 參數做白名單驗證（支援 `zh-Hant-TW` 等多子標籤並於非法或未替換佔位符時自動回退預設值 `zh-TW` / `bilingual`），區分繁簡體字體（`zh-Hans` 不會阻擋 `zh-TW` 翻譯），保留既有的目標語言／字體官方翻譯，支援 RTL 語言旗標，並在翻譯結果與原文相同、超時或全部端點失敗時安全放行。
+   - `lyrics/scripts/spotify-lyrics-qx-ui.js`（Quantumult X 本機 HTTP Backend 設定頁）僅接受本機 `Host` 與合法 `Origin`、採嚴格 CSP（`default-src 'none'`、無內聯 JS）、不回顯明文金鑰，並以 **256-bit CSRF Token** 防護寫入端點（優先使用 `crypto.getRandomValues`，不支援 Web Crypto 時才安全降級；舊版較短 token 會自動升級為 64 hex 字元）。
+
+## 發布通道與版本鎖定
+
+為避免日常開發提交直接推送到用戶端，本倉庫採用分層發布通道：
+
+| 通道 | 說明 | 適用對象 |
+| :--- | :--- | :--- |
+| `main` | 日常開發與待實機測試的提交 | 貢獻者、開發者 |
+| `stable` | **預設穩定發布分支**：所有模組的 `script-path` 與 README 訂閱連結皆指向 `stable` | 一般使用者（自動接收穩定更新） |
+| Git Tag（例如 `v1.0.0`） | 不可變版本快照；將網址中的 `/stable/` 換成 `/v1.0.0/` 即可鎖定版本 | 追求確定性、不想自動更新的使用者 |
+| 完整 40 碼 Commit SHA | 最嚴格的不可變鎖定；把 `/stable/` 換成完整 Commit SHA，或自行 fork 倉庫管理 | 高安全需求使用者（防上游變更與帳號風險） |
+
+### 維護者帳號與發布檢查清單
+
+- **帳號安全**：建議於 GitHub 啟用 **Passkey／硬體 2FA**，並於 Repository Settings → Rules／Branches 替 `stable` 分支開啟分支保護（禁止強制推送與刪除）。
+- **發布步驟**：
+  1. 在 `main` 完成變更並通過 CI 與實機驗證：
+     ```bash
+     npm run build && npm test && npm run check:links && npm run check:release
+     ```
+  2. 快轉更新 `stable` 並建立 annotated tag：
+     ```bash
+     git push origin main:stable
+     git tag -a vX.Y.Z -m "Release vX.Y.Z"
+     git push origin vX.Y.Z
+     ```
 
 ## 建置與測試
 
@@ -29,9 +56,10 @@
 npm run build
 npm test
 npm run check:links
+npm run check:release
 ```
 
-`.github/workflows/ci.yml` 會於每次 push 到 `main` 或發起 PR 時自動執行 `npm run build`、驗證 `full/scripts/spot-proto-ev3.js` 為最新產物（`git diff --exit-code`）、執行 `npm test` 以及 `npm run check:links`。
+`.github/workflows/ci.yml` 會於每次 push 到 `main`／`stable`、`v*` tag 或發起 PR 時自動執行 `npm run build`、驗證 `full/scripts/spot-proto-ev3.js` 為最新產物（`git diff --exit-code`）、執行 `npm test`、`npm run check:links` 與 `npm run check:release`。
 
 ## 授權與致謝
 

@@ -3,8 +3,8 @@
 #!openUrl = https://github.com/libertydragonn/spotify-modules
 #!tag = Spotify, Lyrics, Translate
 #!system = iOS,iPadOS,macOS
-#!homepage = https://github.com/libertydragonn/spotify-modules/blob/main/README.md
-#!icon = https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/icons/spotify.png
+#!homepage = https://github.com/libertydragonn/spotify-modules
+#!icon = https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/icons/spotify.png
 #!date = 2026-12-28
 
 [Argument]
@@ -46,4 +46,4 @@ AND,((PROTOCOL, QUIC), (DOMAIN-SUFFIX, spotify.com), (DOMAIN-KEYWORD, spclient))
 hostname = spclient.spotify.com, spclient.wg.spotify.com, *-spclient.spotify.com, *-spclient.wg.spotify.com
 
 [Script]
-http-response ^https:\/\/(?:[\w-]+-)?spclient(?:\.wg)?\.spotify\.com(?::443)?\/color-lyrics\/v2\/(?:download\/)?track\/ script-path=https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/scripts/spotify-lyrics.js, requires-body=true, binary-body-mode=true, timeout=18, argument=[{lang},{mode},{showModel},{cache},{clearCache},{resetAi},{strictModel},{useGemini},{geminiKey},{geminiModel},{useDeepseek},{deepseekKey},{deepseekModel},{useGrok},{grokKey},{grokModel},{useVercel},{vercelKey},{vercelModel},{useOpenrouter},{openrouterKey},{openrouterModel},{useCloudflare},{cfAccountId},{cfToken},{cfModel},{aiOrder}], tag=Spotify Lyrics Translate
+http-response ^https:\/\/(?:[\w-]+-)?spclient(?:\.wg)?\.spotify\.com(?::443)?\/color-lyrics\/v2\/(?:download\/)?track\/ script-path=https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/lyrics/scripts/spotify-lyrics.js, requires-body=true, binary-body-mode=true, timeout=18, argument=[{lang},{mode},{showModel},{cache},{clearCache},{resetAi},{strictModel},{useGemini},{geminiKey},{geminiModel},{useDeepseek},{deepseekKey},{deepseekModel},{useGrok},{grokKey},{grokModel},{useVercel},{vercelKey},{vercelModel},{useOpenrouter},{openrouterKey},{openrouterModel},{useCloudflare},{cfAccountId},{cfToken},{cfModel},{aiOrder}], tag=Spotify Lyrics Translate

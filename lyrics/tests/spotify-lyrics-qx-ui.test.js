@@ -20,6 +20,7 @@ function runUi({
   body = "",
   store = {},
   nowMs = 1_700_000_000_000,
+  crypto,
 } = {}) {
   let result;
   const req = { url, method, headers, body };
@@ -44,10 +45,12 @@ function runUi({
     Number,
     Object,
     Array,
+    Uint8Array,
     RegExp,
     encodeURIComponent,
     decodeURIComponent,
   };
+  if (crypto !== undefined) sandbox.crypto = crypto;
   vm.runInNewContext(UI_SCRIPT, sandbox, { filename: "spotify-lyrics-qx-ui.js" });
   assert.ok(result, "$done must be called");
   return result;
@@ -102,7 +105,7 @@ test("GET /spotify-lyrics/ renders secure HTML with status counts and masked sec
   assert.ok(r.body.includes("gemini:gemini-helium（45s）"));
   assert.ok(!r.body.includes("expired:model"));
   assert.ok(r.body.includes("延遲歷史紀錄：<strong>1</strong>"));
-  assert.ok(store.spotify_lyrics_qx_ui_token.length >= 24);
+  assert.strictEqual(store.spotify_lyrics_qx_ui_token.length, 64);
 });
 
 test("rejects non-localhost Host, cross-origin Origin, and invalid or missing CSRF tokens", () => {
@@ -236,7 +239,7 @@ test("POST /clear-cache, POST /reset-ai, and unknown route behave correctly", ()
 
 test("spotify-lyrics.boxjs.json is valid, self-hosted, and matches spotify-lyrics.js keys", () => {
   assert.strictEqual(BOXJS.repo, "https://github.com/libertydragonn/spotify-modules");
-  assert.ok(BOXJS.icon.startsWith("https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/"));
+  assert.ok(BOXJS.icon.startsWith("https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/"));
   assert.ok(Array.isArray(BOXJS.apps) && BOXJS.apps.length === 1);
   const app = BOXJS.apps[0];
   assert.strictEqual(app.id, "spotify_lyrics");
@@ -252,6 +255,44 @@ test("spotify-lyrics.boxjs.json is valid, self-hosted, and matches spotify-lyric
       "BoxJs key not found in spotify-lyrics.js: " + s.id,
     );
   }
+});
+
+test("generates 256-bit CSRF token via crypto.getRandomValues when available, upgrades short legacy tokens, and falls back without crypto", () => {
+  let calls = 0;
+  const mockCrypto = {
+    getRandomValues(arr) {
+      calls++;
+      for (let i = 0; i < arr.length; i++) arr[i] = i;
+      return arr;
+    },
+  };
+  const expectedHex = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+
+  const store = {};
+  const r1 = runUi({ store, crypto: mockCrypto });
+  assert.strictEqual(r1.status, "HTTP/1.1 200 OK");
+  assert.strictEqual(calls, 1, "getRandomValues must be called once when generating a token");
+  assert.strictEqual(store.spotify_lyrics_qx_ui_token, expectedHex);
+  assert.strictEqual(extractCsrf(r1.body), expectedHex);
+
+  // Reuses existing 64-char token without calling getRandomValues again.
+  const r2 = runUi({ store, crypto: mockCrypto });
+  assert.strictEqual(calls, 1, "existing 64-char token must be reused");
+  assert.strictEqual(extractCsrf(r2.body), expectedHex);
+
+  // Upgrades short legacy token (e.g. 24 chars) to 64 hex chars.
+  const legacyStore = { spotify_lyrics_qx_ui_token: "a".repeat(24) };
+  const rLegacy = runUi({ store: legacyStore, crypto: mockCrypto });
+  assert.strictEqual(calls, 2, "short legacy token must trigger upgrade");
+  assert.strictEqual(legacyStore.spotify_lyrics_qx_ui_token, expectedHex);
+  assert.strictEqual(extractCsrf(rLegacy.body), expectedHex);
+
+  // Fallback without Web Crypto still produces a 64-char lowercase hex string.
+  const fallbackStore = {};
+  const rFallback = runUi({ store: fallbackStore });
+  assert.strictEqual(rFallback.status, "HTTP/1.1 200 OK");
+  assert.match(fallbackStore.spotify_lyrics_qx_ui_token, /^[0-9a-f]{64}$/);
+  assert.strictEqual(extractCsrf(rFallback.body), fallbackStore.spotify_lyrics_qx_ui_token);
 });
 
 console.log(passed + " tests passed");

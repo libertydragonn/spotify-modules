@@ -3,7 +3,7 @@
  * Zero external dependencies, unminified, pure HTML forms (no client-side JS required).
  *
  * Quantumult X [http_backend] entry:
- *   https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/scripts/spotify-lyrics-qx-ui.js, tag=Spotify Lyrics Settings, path=^/spotify-lyrics/?, enabled=true
+ *   https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/lyrics/scripts/spotify-lyrics-qx-ui.js, tag=Spotify Lyrics Settings, path=^/spotify-lyrics/?, enabled=true
  *
  * Open in Safari while Quantumult X is running:
  *   http://127.0.0.1:9999/spotify-lyrics/
@@ -180,13 +180,33 @@ function safeEqual(a, b) {
   return diff === 0;
 }
 
+function generateRandomHex(bytes) {
+  try {
+    if (typeof crypto !== "undefined" && crypto && typeof crypto.getRandomValues === "function") {
+      const buf = new Uint8Array(bytes);
+      crypto.getRandomValues(buf);
+      let hex = "";
+      for (let i = 0; i < buf.length; i++) {
+        const b = buf[i];
+        hex += (b < 16 ? "0" : "") + b.toString(16);
+      }
+      return hex;
+    }
+  } catch (e) {}
+  // Fallback for JS runtimes without Web Crypto (endpoint is still localhost-only + Origin-checked).
+  const targetLen = bytes * 2;
+  let out = Date.now().toString(16);
+  while (out.length < targetLen) {
+    const chunk = Math.floor(Math.random() * 0x100000000).toString(16);
+    out += ("00000000" + chunk).slice(-8);
+  }
+  return out.slice(0, targetLen);
+}
+
 function getOrCreateCsrfToken() {
   let token = readStore(TOKEN_KEY).trim();
-  if (token.length >= 24) return token;
-  token =
-    Date.now().toString(16) +
-    Math.random().toString(16).slice(2) +
-    Math.random().toString(16).slice(2);
+  if (token.length >= 64) return token;
+  token = generateRandomHex(32);
   writeStore(TOKEN_KEY, token);
   return token;
 }

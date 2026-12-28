@@ -2,9 +2,10 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, stable]
+    tags: ["v*"]
   pull_request:
-    branches: [main]
+    branches: [main, stable]
 
 permissions:
   contents: read
@@ -32,3 +33,6 @@ jobs:
 
       - name: Validate markdown links and anchors
         run: npm run check:links
+
+      - name: Verify release channel URLs
+        run: npm run check:release

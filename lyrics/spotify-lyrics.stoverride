@@ -1,7 +1,7 @@
 name: 'Spotify 歌詞翻譯（Google / AI）'
 desc: '必須開啟 MITM HTTPS 解密（並安裝信任 CA 憑證）與可連線 Google 的代理節點才能使用。Stash 5.0+ 支援原生「參數」表單（更新覆寫不遺失 Key，亦不隨覆寫匯出）；Stash 5.0 以下請升級或搭配 BoxJs。預設免 Key 使用 Google 翻譯；選填 API Key 後依序啟用 Google Gemini（gemini-helium → gemini-4-hydrogen → gemini-3.5-flash-lite → gemini-3.1-flash-lite）→ 官方 DeepSeek API（deepseek-flash，付費餘額制）→ 官方 Grok API（grok-4.3；Grok 付費會員含 Plus 可用每週 included usage 直接調用，非會員依 Console 計費）→ Vercel AI Gateway（品質優先平價免費層：deepseek/deepseek-v4.1-flash-1214 → google/gemini-2.5-flash-lite → openai/gpt-5-nano → openai/gpt-4.1-nano）→ OpenRouter（免費接替鏈：gemma-4-26b-a4b-it:free → nemotron-3.5-lightning:free → gemma-4-31b-it:free）→ Cloudflare Workers AI；各供應商皆有獨立開關可暫停使用而不需刪掉 Key，失敗自動退回 Google 翻譯。'
 category: 'Spotify'
-icon: 'https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/icons/spotify.png'
+icon: 'https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/icons/spotify.png'
 homepage: 'https://github.com/libertydragonn/spotify-modules'
 
 arguments-version: 1
@@ -170,5 +170,5 @@ http:
 
 script-providers:
   spotify_lyrics_translate:
-    url: https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/scripts/spotify-lyrics.js
+    url: https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/lyrics/scripts/spotify-lyrics.js
     interval: 86400

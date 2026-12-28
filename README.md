@@ -14,14 +14,16 @@
 
 ## 快速訂閱
 
+> **穩定發布通道**：以下訂閱連結與模組內部的 `script-path` 皆指向 **`stable`** 穩定分支（與 `main` 開發提交隔離）；高安全需求用戶可將網址中的 `/stable/` 替換為固定 Tag（如 `/v1.0.0/`）或完整 40 碼 Commit SHA 鎖定版本，詳見 [發布通道與版本鎖定](docs/security.md#發布通道與版本鎖定)。
+
 ### `full` — 完整去廣告版
 
 播放、首頁、搜尋、捲動廣告移除、新版 Spotify 設定端點（9.1.98+），以及可選的 Podcast 推薦隱藏；真實 Premium 帳號自動放行。詳見 [full / lite 模組說明](docs/modules.md#full-完整去廣告版)。
 
 | 用戶端 | 訂閱連結 |
 | :--- | :--- |
-| Surge / Shadowrocket (`.module`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/full/spotify-vip.module` |
-| Loon (`.lpx`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/full/spotify-vip.lpx` |
+| Surge / Shadowrocket (`.module`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/full/spotify-vip.module` |
+| Loon (`.lpx`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/full/spotify-vip.lpx` |
 
 ### `lite` — 輕量版
 
@@ -29,10 +31,10 @@
 
 | 用戶端 | 訂閱連結 |
 | :--- | :--- |
-| Surge / Shadowrocket (`.module`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lite/spotify.module` |
-| Loon (`.plugin`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lite/spotify.plugin` |
-| Quantumult X (`.conf`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lite/spotify.conf` |
-| Stash (`.stoverride`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lite/spotify.stoverride` |
+| Surge / Shadowrocket (`.module`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/lite/spotify.module` |
+| Loon (`.plugin`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/lite/spotify.plugin` |
+| Quantumult X (`.conf`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/lite/spotify.conf` |
+| Stash (`.stoverride`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/lite/spotify.stoverride` |
 
 ### `lyrics` — Spotify 歌詞翻譯
 
@@ -40,10 +42,10 @@
 
 | 用戶端 | 訂閱連結 |
 | :--- | :--- |
-| Surge / Shadowrocket (`.module`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/spotify-lyrics.module` |
-| Loon (`.lpx`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/spotify-lyrics.lpx` |
-| Quantumult X (`.conf`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/spotify-lyrics.conf` |
-| Stash (`.stoverride`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/spotify-lyrics.stoverride` |
+| Surge / Shadowrocket (`.module`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/lyrics/spotify-lyrics.module` |
+| Loon (`.lpx`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/lyrics/spotify-lyrics.lpx` |
+| Quantumult X (`.conf`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/lyrics/spotify-lyrics.conf` |
+| Stash (`.stoverride`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/lyrics/spotify-lyrics.stoverride` |
 
 > **Quantumult X 用戶**：`.conf` 請加到「重寫 → 規則資源」（勿匯入完整配置文件）；AI 金鑰與開關可使用倉庫內建的**自託管 HTTP Backend 本機設定頁**或 **BoxJs 訂閱**（見 [設定與排查（QX）](docs/lyrics-setup.md#設定方式)）。若匯入非 QX 原生格式的代理節點訂閱失敗，請見 [QX 匯入節點與訂閱連結注意事項](docs/install.md#quantumult-x-匯入節點與訂閱連結注意事項)。
 >
@@ -72,6 +74,7 @@
 npm run build
 npm test
 npm run check:links
+npm run check:release
 ```
 
 詳細說明見 [安全性強化與建置](docs/security.md#建置與測試)。

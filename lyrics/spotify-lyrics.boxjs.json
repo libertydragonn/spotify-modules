@@ -2,7 +2,7 @@
   "id": "libertydragonn.spotify-modules.sub",
   "name": "Spotify Lyrics Translation",
   "author": "@libertydragonn",
-  "icon": "https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/icons/spotify.png",
+  "icon": "https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/icons/spotify.png",
   "repo": "https://github.com/libertydragonn/spotify-modules",
   "apps": [
     {
