@@ -95,7 +95,7 @@ const bootstrap = msg(
 );
 
 // --- shim -------------------------------------------------------------------------------------------
-function run(body, { url = "https://gue1-spclient.spotify.com/bootstrap/v1/bootstrap", method = "POST", status = 200, ua = "Spotify/9.1.98 iOS/26.1 (iPhone16,1)", store } = {}) {
+function run(body, { url = "https://gue1-spclient.spotify.com/bootstrap/v1/bootstrap", method = "POST", status = 200, ua = "Spotify/9.1.98 iOS/26.1 (iPhone16,1)", store, onJsonParse } = {}) {
   let result;
   const logs = [];
   const sandbox = {
@@ -105,6 +105,15 @@ function run(body, { url = "https://gue1-spclient.spotify.com/bootstrap/v1/boots
     console: { log: (line) => logs.push(line) },
     Uint8Array, ArrayBuffer, Date, Math, Number, String, Object, RegExp, Error,
   };
+  if (onJsonParse) {
+    sandbox.JSON = {
+      parse: (text) => {
+        onJsonParse(text);
+        return JSON.parse(text);
+      },
+      stringify: JSON.stringify,
+    };
+  }
   if (store) {
     sandbox.$persistentStore = {
       read: (k) => (store[k] !== undefined ? store[k] : null),
@@ -546,6 +555,82 @@ test("SNAPSHOT_BUNDLE keeps spot-proto-ev3.js compact and reconstructs both snap
     assert.ok(metaChecked >= minExact, ua + " metaChecked=" + metaChecked + " < " + minExact);
     assert.ok(intChecked > 100 && enumChecked > 30, ua + " int/enum counts too low");
   }
+});
+
+test("lazy snapshot parsing skips JSON.parse for attributes, real premium, and unknown layouts", () => {
+  const realPremiumAttrs = msg(attribute("type", "premium"), attribute("catalogue", "premium"));
+  const realPremiumUcs = msg(ld(1, ld(1, configuration)), ld(3, realPremiumAttrs), vi(5, 1762000000001));
+  const realPremiumCustomize = msg(ld(1, realPremiumUcs));
+  const realPremiumBootstrap = msg(ld(2, ld(1, ld(1, realPremiumCustomize))));
+
+  const cases = [
+    ["attributes", attributes, { url: "https://gew4-spclient.spotify.com:443/nebula/v1/configuration/attributes", method: "GET" }],
+    ["real premium bootstrap", realPremiumBootstrap, {}],
+    ["real premium customize", realPremiumCustomize, { url: "https://spclient.wg.spotify.com/user-customization-service/v1/customize" }],
+    ["real premium configuration", ld(1, configuration), { url: "https://gew4-spclient.spotify.com:443/remote-config-resolver/v3/configuration", store: { spotify_proto_real_premium: "1" } }],
+    ["unknown configuration layout", bootstrap, { url: "https://gew4-spclient.spotify.com:443/remote-config-resolver/v3/configuration" }],
+  ];
+  for (const [label, body, opts] of cases) {
+    let parseCount = 0;
+    run(body, { ...opts, onJsonParse: () => { parseCount++; } });
+    assert.strictEqual(parseCount, 0, label + " must not call JSON.parse");
+  }
+});
+
+test("lazy snapshot parsing loads only common + active version snapshot", () => {
+  const parsedNew = [];
+  run(bootstrap, {
+    ua: "Spotify/9.1.98 iOS/26.1",
+    onJsonParse: (text) => parsedNew.push(text),
+  });
+  assert.strictEqual(parsedNew.length, 2, "9.1.98 should parse exactly v9_1_76 + common");
+  assert.ok(parsedNew.some((t) => t.includes(SNAPSHOT_NEW.configurationAssignmentId)), "v9_1_76 parsed");
+  assert.ok(parsedNew.some((t) => t.includes('"scopes":')), "common parsed");
+  assert.ok(!parsedNew.some((t) => t.includes(SNAPSHOT_LEGACY.configurationAssignmentId)), "legacy must not be parsed");
+
+  const parsedLegacy = [];
+  run(bootstrap, {
+    ua: "Spotify/9.0.48 iOS/18.5",
+    onJsonParse: (text) => parsedLegacy.push(text),
+  });
+  assert.strictEqual(parsedLegacy.length, 2, "9.0.48 should parse exactly legacy + common");
+  assert.ok(parsedLegacy.some((t) => t.includes(SNAPSHOT_LEGACY.configurationAssignmentId)), "legacy parsed");
+  assert.ok(parsedLegacy.some((t) => t.includes('"scopes":')), "common parsed");
+  assert.ok(!parsedLegacy.some((t) => t.includes(SNAPSHOT_NEW.configurationAssignmentId)), "v9_1_76 must not be parsed");
+});
+
+test("full manifests reference spot-proto-ev3.js once with merged regex covering all 4 endpoints", () => {
+  const moduleText = fs.readFileSync(path.join(ROOT, "spotify-vip.module"), "utf8");
+  const lpxText = fs.readFileSync(path.join(ROOT, "spotify-vip.lpx"), "utf8");
+
+  const moduleMatches = moduleText.match(/spot-proto-ev3\.js/g) || [];
+  const lpxMatches = lpxText.match(/spot-proto-ev3\.js/g) || [];
+  assert.strictEqual(moduleMatches.length, 1, "spotify-vip.module should reference spot-proto-ev3.js once");
+  assert.strictEqual(lpxMatches.length, 1, "spotify-vip.lpx should reference spot-proto-ev3.js once");
+
+  const modReMatch = moduleText.match(/pattern=(\^[^\s,]+spot-proto-ev3\.js|[^\s,]+),\s*script-path=.*spot-proto-ev3\.js/);
+  const lpxReMatch = lpxText.match(/^http-response\s+(\^[^\s]+)\s+script-path=.*spot-proto-ev3\.js/m);
+  assert.ok(modReMatch && lpxReMatch, "merged regex must be present in both manifests");
+  assert.strictEqual(modReMatch[1], lpxReMatch[1], "module and lpx regex should match");
+
+  const re = new RegExp(modReMatch[1]);
+  const shouldMatch = [
+    "https://spclient.wg.spotify.com/bootstrap/v1/bootstrap",
+    "https://gue1-spclient.spotify.com:443/bootstrap/v1/bootstrap?foo=1",
+    "https://spclient.wg.spotify.com/user-customization-service/v1/customize",
+    "https://gew4-spclient.spotify.com:443/remote-config-resolver/v3/configuration",
+    "https://gew4-spclient.spotify.com/remote-config-resolver/v10/configuration?a=b",
+    "https://gew4-spclient.spotify.com:443/nebula/v1/configuration/attributes",
+    "https://spclient.wg.spotify.com/nebula/v2/configuration/attributes?x=1",
+  ];
+  const shouldNotMatch = [
+    "https://evil.example.com/bootstrap/v1/bootstrap",
+    "https://api.spotify.com/bootstrap/v1/bootstrap",
+    "https://spclient.wg.spotify.com/color-lyrics/v2/track/abc",
+    "https://spclient.wg.spotify.com/nebula/v1/configuration/attributes/extra",
+  ];
+  for (const url of shouldMatch) assert.ok(re.test(url), "expected match: " + url);
+  for (const url of shouldNotMatch) assert.ok(!re.test(url), "expected non-match: " + url);
 });
 
 console.log(passed + " tests passed");

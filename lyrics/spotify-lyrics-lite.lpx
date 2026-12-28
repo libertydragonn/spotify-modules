@@ -1,0 +1,27 @@
+#!name = Spotify 歌詞翻譯（純 Google 輕量版）
+#!desc = 必須開啟 MITM HTTPS 解密（並安裝信任 CA 憑證）、全域腳本與重寫總開關及可連線 Google 的代理節點才能使用；Spotify 最低系統需求為 iOS / iPadOS 16.1+（macOS 測試版可能不穩定）。免 API Key 純多端點 Google 翻譯輕量版（移除 AI 供應商邏輯，體積更小、適合舊機／3–4GB RAM 裝置），與完整版 lyrics 請擇一啟用。
+#!openUrl = https://github.com/libertydragonn/spotify-modules
+#!tag = Spotify, Lyrics, Translate, Lite
+#!system = iOS,iPadOS,macOS
+#!homepage = https://github.com/libertydragonn/spotify-modules
+#!icon = https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/icons/spotify.png
+#!date = 2026-12-28
+
+[Argument]
+lang = select,"zh-TW","zh-CN","en","ja","ko","fr","de","es",tag=目標語言（lang）,desc=選擇翻譯目標語言代碼（預設 zh-TW）
+mode = select,"bilingual","native",tag=顯示模式（mode）,desc=bilingual 直接在每句歌詞下方內嵌譯文（推薦）；native 寫入 Spotify 原生翻譯選單
+showModel = switch,true,tag=顯示翻譯來源標籤（showModel）,desc=在每首歌第一句譯文尾端加上來源標籤（例如 〔Google 翻譯〕）；命中快取會顯示 ·快取
+cache = switch,true,tag=啟用本機翻譯快取（cache）,desc=在本機保留 7 天翻譯快取；關閉會停用並自動清除已存的 spotify_lyrics_cache_v1
+clearCache = switch,false,tag=清除歌詞快取一次（clearCache）,desc=一次性動作：開啟後下次歌詞請求會清空腳本翻譯快取並維持快取開啟；要再清一次請關閉並播一首歌後再開
+
+[Rule]
+AND,((PROTOCOL, QUIC), (DOMAIN-SUFFIX, spotify.com), (DOMAIN-KEYWORD, spclient)),REJECT
+
+[Rewrite]
+^https:\/\/(?:[\w-]+-)?spclient(?:\.wg)?\.spotify\.com(?::443)?\/color-lyrics\/v2\/(?:download\/)?track\/ header-del if-none-match
+
+[Mitm]
+hostname = spclient.spotify.com, spclient.wg.spotify.com, *-spclient.spotify.com, *-spclient.wg.spotify.com
+
+[Script]
+http-response ^https:\/\/(?:[\w-]+-)?spclient(?:\.wg)?\.spotify\.com(?::443)?\/color-lyrics\/v2\/(?:download\/)?track\/ script-path=https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/lyrics/scripts/spotify-lyrics-lite.js, requires-body=true, binary-body-mode=true, timeout=10, argument=[{lang},{mode},{showModel},{cache},{clearCache}], tag=Spotify Lyrics Translate Lite

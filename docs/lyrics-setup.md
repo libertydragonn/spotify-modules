@@ -12,6 +12,9 @@
 
 ## 設定方式
 
+> [!TIP]
+> **純 Google 輕量版 `lyrics-lite`**：若不打算填寫任何 AI API Key 或使用 3–4 GB RAM 舊機，可直接安裝 `spotify-lyrics-lite.{module,lpx,conf,stoverride}`（與完整版 `lyrics` 請擇一啟用）。僅有 `lang`、`mode`、`showModel`、`cache`、`clearCache` 5 個參數，且與完整版共用相同的 `spotify_lyrics_*` `$prefs` 鍵名與 `spotify_lyrics_cache_v1` 快取；設定與排查方式與下方相同（日誌前綴為 `spotify-lyrics-lite:`）。
+
 ### Shadowrocket / Surge（推薦，更新模組不會遺失 Key）
 
 打開 `配置` → `模組` → 點擊 `Spotify 歌詞翻譯（Google / AI）` → **`編輯參數`**：

@@ -1,0 +1,78 @@
+name: 'Spotify 歌詞翻譯（純 Google 輕量版）'
+desc: '必須開啟 MITM HTTPS 解密（並安裝信任 CA 憑證）與可連線 Google 的代理節點才能使用；Spotify 最低系統需求為 iOS / iPadOS 16.1+（macOS 亦支援）。免 API Key 純多端點 Google 翻譯輕量版（移除 AI 供應商邏輯，體積更小、適合舊機／3–4GB RAM 裝置），與完整版 lyrics 請擇一啟用。Stash 5.0+ 支援原生「參數」表單；舊版可自動回退讀取 $persistentStore。'
+category: 'Spotify'
+icon: 'https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/icons/spotify.png'
+homepage: 'https://github.com/libertydragonn/spotify-modules'
+
+arguments-version: 1
+arguments:
+  lang:
+    type: select
+    title: '目標語言（lang）'
+    description: '選擇翻譯目標語言代碼（預設 zh-TW）'
+    default: 'zh-TW'
+    options:
+      - value: 'zh-TW'
+        label: '繁體中文（zh-TW）'
+      - value: 'zh-CN'
+        label: '簡體中文（zh-CN）'
+      - value: 'en'
+        label: 'English（en）'
+      - value: 'ja'
+        label: '日本語（ja）'
+      - value: 'ko'
+        label: '한국어（ko）'
+      - value: 'fr'
+        label: 'Français（fr）'
+      - value: 'de'
+        label: 'Deutsch（de）'
+      - value: 'es'
+        label: 'Español（es）'
+  mode:
+    type: select
+    title: '顯示模式（mode）'
+    description: 'bilingual 直接在每句歌詞下方內嵌譯文（推薦）；native 寫入 Spotify 原生翻譯選單'
+    default: 'bilingual'
+    options:
+      - value: 'bilingual'
+        label: '雙語內嵌（bilingual，推薦）'
+      - value: 'native'
+        label: '原生翻譯選單（native）'
+  showModel:
+    type: switch
+    title: '顯示翻譯來源標籤（showModel）'
+    description: '在每首歌第一句譯文尾端加上來源標籤（例如 〔Google 翻譯〕），命中快取會顯示 ·快取'
+    default: true
+  cache:
+    type: switch
+    title: '啟用本機翻譯快取（cache）'
+    description: '在本機保留 7 天翻譯快取；關閉會完全停用並自動清除已存的 spotify_lyrics_cache_v1'
+    default: true
+  clearCache:
+    type: switch
+    title: '清除歌詞快取一次（clearCache）'
+    description: '一次性動作：開啟後下次歌詞請求會清空腳本翻譯快取並維持快取開啟。再清一次請先關閉並播一首歌後再開'
+    default: false
+
+http:
+  mitm:
+    - 'spclient.spotify.com'
+    - 'spclient.wg.spotify.com'
+    - '*-spclient.spotify.com'
+    - '*-spclient.wg.spotify.com'
+  header-rewrite:
+    - '^https:\/\/(?:[\w-]+-)?spclient(?:\.wg)?\.spotify\.com(?::443)?\/color-lyrics\/v2\/(?:download\/)?track\/ request-del If-None-Match'
+  script:
+    - match: ^https:\/\/(?:[\w-]+-)?spclient(?:\.wg)?\.spotify\.com(?::443)?\/color-lyrics\/v2\/(?:download\/)?track\/
+      name: spotify_lyrics_translate_lite
+      type: response
+      require-body: true
+      binary-mode: true
+      max-size: 2097152
+      timeout: 10
+      argument: '{"lang":${args.lang|json},"mode":${args.mode|json},"showModel":${args.showModel|json},"cache":${args.cache|json},"clearCache":${args.clearCache|json}}'
+
+script-providers:
+  spotify_lyrics_translate_lite:
+    url: https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/lyrics/scripts/spotify-lyrics-lite.js
+    interval: 86400

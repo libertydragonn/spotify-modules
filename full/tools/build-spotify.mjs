@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import vm from "node:vm";
 
 const fullRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const srcPath = resolve(fullRoot, "src/proto.js");
@@ -179,24 +180,69 @@ function verifyRoundTrip(name, original, bundle, packed) {
   assert.strictEqual(packed.policySnapshotId, original.policySnapshotId);
 }
 
+function toSingleQuotedJsString(str) {
+  return (
+    "'" +
+    str
+      .replace(/\\/g, "\\\\")
+      .replace(/'/g, "\\'")
+      .replace(/\r/g, "\\r")
+      .replace(/\n/g, "\\n")
+      .replace(/\u2028/g, "\\u2028")
+      .replace(/\u2029/g, "\\u2029") +
+    "'"
+  );
+}
+
 const legacy = JSON.parse(await readFile(resolve(fullRoot, "src/config/resolveconfiguration.json"), "utf8"));
 const v9176 = JSON.parse(await readFile(resolve(fullRoot, "src/config/resolveconfiguration_9_1_76.json"), "utf8"));
 const bundle = buildBundle(legacy, v9176);
-verifyRoundTrip("legacy", legacy, bundle, bundle.legacy);
-verifyRoundTrip("9.1.76", v9176, bundle, bundle.v9_1_76);
+
+const commonJson = JSON.stringify({ scopes: bundle.scopes, realms: bundle.realms, shared: bundle.shared });
+const legacyJson = JSON.stringify(bundle.legacy);
+const v9176Json = JSON.stringify(bundle.v9_1_76);
+
+const commonLit = toSingleQuotedJsString(commonJson);
+const legacyLit = toSingleQuotedJsString(legacyJson);
+const v9176Lit = toSingleQuotedJsString(v9176Json);
+
+const evalCommonJson = vm.runInNewContext(commonLit);
+const evalLegacyJson = vm.runInNewContext(legacyLit);
+const evalV9176Json = vm.runInNewContext(v9176Lit);
+assert.strictEqual(evalCommonJson, commonJson, "common JS string literal round-trip mismatch");
+assert.strictEqual(evalLegacyJson, legacyJson, "legacy JS string literal round-trip mismatch");
+assert.strictEqual(evalV9176Json, v9176Json, "9.1.76 JS string literal round-trip mismatch");
+
+const parsedCommon = JSON.parse(evalCommonJson);
+const reconstructedBundle = {
+  scopes: parsedCommon.scopes,
+  realms: parsedCommon.realms,
+  shared: parsedCommon.shared,
+  legacy: JSON.parse(evalLegacyJson),
+  v9_1_76: JSON.parse(evalV9176Json),
+};
+verifyRoundTrip("legacy", legacy, reconstructedBundle, reconstructedBundle.legacy);
+verifyRoundTrip("9.1.76", v9176, reconstructedBundle, reconstructedBundle.v9_1_76);
 
 let source = await readFile(srcPath, "utf8");
 const sha = createHash("sha256").update(source).digest("hex");
-const marker = "/*@SNAPSHOT_BUNDLE@*/ null";
-if (!source.includes(marker)) throw new Error(`marker ${marker} not found in ${srcPath}`);
-source = source.replace(marker, JSON.stringify(bundle));
+const markers = [
+  ["/*@SNAPSHOT_COMMON_JSON@*/ \"\"", commonLit],
+  ["/*@SNAPSHOT_LEGACY_JSON@*/ \"\"", legacyLit],
+  ["/*@SNAPSHOT_V9176_JSON@*/ \"\"", v9176Lit],
+];
+for (const [marker, replacement] of markers) {
+  if (!source.includes(marker)) throw new Error(`marker ${marker} not found in ${srcPath}`);
+  source = source.replace(marker, () => replacement);
+}
 
 console.log(
-  `SNAPSHOT_BUNDLE: shared=${bundle.shared.length}, legacy-only=${bundle.legacy.values.length}, ` +
-    `9.1.76-only=${bundle.v9_1_76.values.length}, scopes=${bundle.scopes.length}, realms=${bundle.realms.length}`,
+  `SNAPSHOT_JSON: shared=${bundle.shared.length}, legacy-only=${bundle.legacy.values.length}, ` +
+    `9.1.76-only=${bundle.v9_1_76.values.length}, scopes=${bundle.scopes.length}, realms=${bundle.realms.length} ` +
+    `(common=${commonLit.length}B, legacy=${legacyLit.length}B, v9_1_76=${v9176Lit.length}B)`,
 );
 
-const preamble = `/**\n * Author: devchristian1337\n * Purpose: auto-generated Spotify bootstrap/customize patch; original sources are kept in full/src/proto.js\n * and the configuration snapshots in full/src/config (packed losslessly into SNAPSHOT_BUNDLE).\n * Build: node full/tools/build-spotify.mjs (unminified JS for auditability). Source SHA-256: ${sha}\n */\n`;
+const preamble = `/**\n * Author: devchristian1337\n * Purpose: auto-generated Spotify bootstrap/customize patch; original sources are kept in full/src/proto.js\n * and the configuration snapshots in full/src/config (packed losslessly into lazy-parsed SNAPSHOT_*_JSON strings).\n * Build: node full/tools/build-spotify.mjs (unminified JS for auditability). Source SHA-256: ${sha}\n */\n`;
 const output = preamble + source;
 await writeFile(outPath, output);
 console.log(`spot-proto-ev3.js: ${output.length} bytes (unminified)`);

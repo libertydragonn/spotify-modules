@@ -19,7 +19,8 @@
 - **預設免 API Key**：使用多端點 **Google 翻譯**自動備援（`android-at` POST → `ios-it` → `dict-chrome-ex` → `gtx`），取代原 `app2smile/rules` 的百度翻譯版本，降低單一 VPS／機房 IP 遇到 HTTP 429 的機率。預設語言為 `zh-TW`（可透過參數 `lang` 改為 `zh-CN`、`en`、`ja`、`ko` 等）。
 - **選填 AI 語境翻譯（BYOK）**：填入任一或全部 API Key 後，可讓俚語、雙關與隱喻翻得更到位。每個供應商都有獨立開關（`useGemini` / `useDeepseek` / `useGrok` / `useVercel` / `useOpenrouter` / `useCloudflare`，預設 `true`），可隨時暫停而不需刪除 Key；失敗／限流／超時／內容封鎖／格式異常時自動降級。留空或關閉開關則完全不呼叫 AI。
 - **顯示模式**：預設 `bilingual` 直接在每句歌詞下方內嵌譯文；可選 `native` 使用 Spotify 原生翻譯選單。
-- **`lyrics` 可與 `full` 或 `lite` 同時啟用（或單獨使用）**，互不衝突。
+- **輕量純 Google 版 `lyrics-lite`（舊機／免 Key 推薦）**：若不需要任何 AI API 供應商，可改用 `lyrics/scripts/spotify-lyrics-lite.js`（及對應的 `spotify-lyrics-lite.{module,lpx,conf,stoverride}`），移除全部 AI 供應商、冷卻與延遲統計邏輯，腳本由約 **142 KB 縮至約 67 KB（減少約 53%）**、參數精簡為 5 個（`lang`、`mode`、`showModel`、`cache`、`clearCache`），並共用相同的 `spotify_lyrics_*` `$prefs` 鍵名與 `spotify_lyrics_cache_v1` 快取。
+- **`lyrics`／`lyrics-lite` 可與 `full` 或 `lite` 同時啟用（或單獨使用）**，互不衝突；但 `lyrics` 與 `lyrics-lite` 之間**請擇一啟用**。
 
 ## 顯示模式與相容性
 

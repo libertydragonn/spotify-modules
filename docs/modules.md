@@ -9,7 +9,7 @@
 
 基於 [`devchristian1337/loon-plugins`](https://github.com/devchristian1337/loon-plugins)。
 
-包含播放、首頁、搜尋、捲動廣告移除、新版 Spotify 設定端點支援（9.1.98+），以及可選的 Podcast 推薦隱藏。免費帳號會自動保留伺服器下發的 `lyrics`／`translation` 新版旗標；正版 Premium 帳號則自動放行。
+包含播放、首頁、搜尋、捲動廣告移除、新版 Spotify 設定端點支援（9.1.98+），以及可選的 Podcast 推薦隱藏。已將重複的 protobuf `[Script]` 規則合併為單一條目，並將 `SNAPSHOT_*_JSON` 改為按需懶解析（屬性端點、真實 Premium 放行與未知版面不會觸發 `JSON.parse`）。免費帳號會自動保留伺服器下發的 `lyrics`／`translation` 新版旗標；正版 Premium 帳號則自動放行。
 
 | 用戶端 | 訂閱連結 |
 | :--- | :--- |
@@ -24,7 +24,7 @@
 
 基於 [`app2smile/rules`](https://github.com/app2smile/rules)。
 
-僅修改帳號屬性並修正歌手／專輯清單展示，腳本體積小、零壓縮與零外部依賴；偵測到真實 Premium 帳號時自動放行。
+僅修改帳號屬性並修正歌手／專輯清單展示，腳本體積小（~12 KB，約為 `full` 的 1/13）、零壓縮與零外部依賴，推薦給 **3GB / 4GB RAM 或 CPU 較舊的裝置**；偵測到真實 Premium 帳號時自動放行。
 
 | 用戶端 | 訂閱連結 |
 | :--- | :--- |
@@ -38,6 +38,6 @@
 - `full` 與 `lite` 會攔截相同的 `bootstrap` 與 `customize` 端點，**請擇一啟用，勿同時開啟**。
 - **正版 Spotify Premium 通常不需啟用 `full` / `lite`**；兩套模組皆已內建真實 Premium 偵測並自動放行，避免覆寫 Spotify 9.2.x 新版原生功能（例如官方 `文A 翻譯`）。
 - 免費帳號啟用後建議重新登入 Spotify 以套用設定；音質無法設為「超高」。
-- 歌詞翻譯模組 `lyrics` **可與 `full` 或 `lite` 同時啟用（或單獨使用）**，不會互相衝突。
-- **相容性**：`full`／`lite` 以 **Spotify iOS 9.2.x** 的帳號屬性與 `bootstrap`／`customize` protobuf 結構為基準；Spotify 若更改欄位名稱或巢狀結構，移除廣告等功能可能失效，需更新腳本。已驗證版本與回報方式見 [相容性與已驗證版本](install.md#相容性與已驗證版本)。
+- 歌詞翻譯模組 `lyrics`／`lyrics-lite` **可與 `full` 或 `lite` 同時啟用（或單獨使用）**，不會互相衝突；但 `lyrics` 與 `lyrics-lite` 之間請擇一啟用。
+- **相容性**：**Spotify 官方最低系統需求為 iOS / iPadOS 16.1+**（低於 16.1 無法安裝新版 Spotify，不保證可順利運行）；`full`／`lite` 以 **Spotify iOS 9.2.x** 的帳號屬性與 `bootstrap`／`customize` protobuf 結構為基準。Spotify 若更改欄位名稱或巢狀結構，移除廣告等功能可能失效，需更新腳本。已驗證版本與回報方式見 [相容性與已驗證版本](install.md#相容性與已驗證版本)。
 - 安全性與 MITM／URL 正則細節見 [安全性強化與建置](security.md)。

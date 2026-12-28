@@ -21,10 +21,14 @@
  *   AccountAttributesResponse  1: map entry {1 key, 2 AccountAttribute {2 bool, 3 int64, 4 string}}
  *
  * The resolved configuration is replaced by a Premium snapshot matching the app version (one for apps
- * older than 9.1.76, one for 9.1.76 and newer), the live messaging assignments of the account are kept,
- * then the ad, upsell and capping rules are applied and the account attributes are set to Premium.
+ * older than 9.1.76, one for 9.1.76 and newer), parsed lazily on demand only when a configuration is
+ * actually rewritten. The live messaging assignments of the account are kept, then the ad, upsell and
+ * capping rules are applied and the account attributes are set to Premium.
  */
-var SNAPSHOT_BUNDLE = /*@SNAPSHOT_BUNDLE@*/ null;
+var SNAPSHOT_COMMON_JSON = /*@SNAPSHOT_COMMON_JSON@*/ "";
+var SNAPSHOT_LEGACY_JSON = /*@SNAPSHOT_LEGACY_JSON@*/ "";
+var SNAPSHOT_V9176_JSON = /*@SNAPSHOT_V9176_JSON@*/ "";
+var SNAPSHOT_CACHE = { common: null, legacy: null, v9_1_76: null };
 var SNAPSHOT_SWITCH_VERSION = [9, 1, 76];
 
 // Assignments taken from the server instead of the snapshot.
@@ -373,10 +377,22 @@ function encodePackedMetadata(policyId, realmIdx, externalRealmId, realms) {
   if (externalRealmId) parts.push(encodeVarintField(3, Number(externalRealmId)));
   return encodeLengthDelimited(2, concat(parts));
 }
+function getSnapshotCommon() {
+  if (!SNAPSHOT_CACHE.common) SNAPSHOT_CACHE.common = JSON.parse(SNAPSHOT_COMMON_JSON);
+  return SNAPSHOT_CACHE.common;
+}
+function getSnapshotData(name) {
+  var key = name === "legacy" ? "legacy" : "v9_1_76";
+  if (!SNAPSHOT_CACHE[key]) {
+    SNAPSHOT_CACHE[key] = JSON.parse(key === "legacy" ? SNAPSHOT_LEGACY_JSON : SNAPSHOT_V9176_JSON);
+  }
+  return SNAPSHOT_CACHE[key];
+}
 function snapshotValues(snapshot) {
-  var scopes = SNAPSHOT_BUNDLE.scopes;
-  var realms = SNAPSHOT_BUNDLE.realms;
-  var groups = [SNAPSHOT_BUNDLE.shared, snapshot.values];
+  var common = getSnapshotCommon();
+  var scopes = common.scopes;
+  var realms = common.realms;
+  var groups = [common.shared, snapshot.values];
   var out = [];
   for (var g = 0; g < groups.length; g++) {
     var rows = groups[g];
@@ -433,7 +449,7 @@ function getLiveAssignmentMode(scope, name) {
   if (scope === "ios-feature-lyrics") return "fallback";
   return null;
 }
-function patchConfiguration(payload, snapshot, stats) {
+function patchConfiguration(payload, snapshotName, stats) {
   var fields = parseFields(payload), live = [], liveKeys = {}, values = [], others = [];
   for (var i = 0; i < fields.length; i++) {
     var f = fields[i];
@@ -448,6 +464,7 @@ function patchConfiguration(payload, snapshot, stats) {
   }
   stats.serverValues = values.length;
   var out = [];
+  var snapshot = snapshotName ? getSnapshotData(snapshotName) : null;
   if (snapshot) {
     out.push(encodeLengthDelimited(1, utf8Encode(snapshot.configurationAssignmentId)));
     out.push(encodeVarintField(2, Number(snapshot.fetchTimeMillis)));
@@ -588,11 +605,11 @@ function patchAttributes(payload, stats) {
 // ---------------------------------------------------------------------------------------------------
 // Message walk.
 
-function patchUcs(payload, snapshot, stats) {
+function patchUcs(payload, snapshotName, stats) {
   var r = mapField(payload, 1, function (resolve) {
     return mapField(resolve, 1, function (configuration) {
       stats.configuration = true;
-      return patchConfiguration(configuration, snapshot, stats);
+      return patchConfiguration(configuration, snapshotName, stats);
     }).bytes;
   });
   var a = mapField(r.bytes, 3, function (attributes) {
@@ -601,8 +618,8 @@ function patchUcs(payload, snapshot, stats) {
   });
   return a.bytes;
 }
-function patchCustomize(payload, snapshot, stats) {
-  return mapField(payload, 1, function (ucs) { return patchUcs(ucs, snapshot, stats); }).bytes;
+function patchCustomize(payload, snapshotName, stats) {
+  return mapField(payload, 1, function (ucs) { return patchUcs(ucs, snapshotName, stats); }).bytes;
 }
 // Layout checks for the top-level messages: bytes that do not parse are simply not that message.
 function tryParse(b) {
@@ -651,11 +668,11 @@ function describeLayout(payload) {
   for (var i = 0; i < fields.length && i < 12; i++) out.push(fields[i].no + ":" + fields[i].wire + ":" + fields[i].raw.length);
   return "[" + out.join(" ") + "]";
 }
-function patchBootstrap(payload, snapshot, stats) {
+function patchBootstrap(payload, snapshotName, stats) {
   var withoutTrials = mapField(payload, 3, function () { stats.trialsRemoved = true; return null; }).bytes;
   return mapField(withoutTrials, 2, function (wrapper) {
     return mapField(wrapper, 1, function (success) {
-      return mapField(success, 1, function (customize) { return patchCustomize(customize, snapshot, stats); }).bytes;
+      return mapField(success, 1, function (customize) { return patchCustomize(customize, snapshotName, stats); }).bytes;
     }).bytes;
   }).bytes;
 }
@@ -683,9 +700,9 @@ function versionAtLeast(v, min) {
   }
   return true;
 }
-function pickSnapshot(version) {
-  if (version && !versionAtLeast(version, SNAPSHOT_SWITCH_VERSION)) return { name: "legacy", data: SNAPSHOT_BUNDLE.legacy };
-  return { name: "9.1.76", data: SNAPSHOT_BUNDLE.v9_1_76 };
+function pickSnapshotName(version) {
+  if (version && !versionAtLeast(version, SNAPSHOT_SWITCH_VERSION)) return "legacy";
+  return "9.1.76";
 }
 function toBytes(body) {
   if (body instanceof Uint8Array) return body;
@@ -777,7 +794,7 @@ function main() {
     console.log("spotify-proto: empty body, pass-through");
     return $done({});
   }
-  var version = appVersion($request), snapshot = pickSnapshot(version);
+  var version = appVersion($request), snapshotName = pickSnapshotName(version);
   var stats = { rules: 0, cohort: 0, values: 0, serverValues: 0, live: 0, attributes: 0 };
   var out;
   if (kind === "bootstrap" || kind === "customize") {
@@ -790,7 +807,7 @@ function main() {
       }
       writeRealPremiumFlag(false);
     }
-    out = kind === "bootstrap" ? patchBootstrap(body, snapshot.data, stats) : patchCustomize(body, snapshot.data, stats);
+    out = kind === "bootstrap" ? patchBootstrap(body, snapshotName, stats) : patchCustomize(body, snapshotName, stats);
   } else if (kind === "configuration") {
     if (readRealPremiumFlag() === true) {
       console.log("spotify-proto: configuration skipped for real premium account, pass-through");
@@ -801,11 +818,11 @@ function main() {
     if (top && top.length === 1 && top[0].no === 1 && top[0].wire === 2 && looksLikeConfiguration(top[0].payload)) {
       stats.configuration = true;
       out = mapField(body, 1, function (configuration) {
-        return patchConfiguration(configuration, snapshot.data, stats);
+        return patchConfiguration(configuration, snapshotName, stats);
       }).bytes;
     } else if (looksLikeConfiguration(body)) {
       stats.configuration = true;
-      out = patchConfiguration(body, snapshot.data, stats);
+      out = patchConfiguration(body, snapshotName, stats);
     } else {
       console.log("spotify-proto: configuration has an unknown layout " + describeLayout(body) + ", pass-through");
       return $done({});
@@ -829,7 +846,7 @@ function main() {
     return $done({});
   }
   console.log(
-    "spotify-proto: " + kind + " app=" + (version ? version.join(".") : "unknown") + " snapshot=" + snapshot.name +
+    "spotify-proto: " + kind + " app=" + (version ? version.join(".") : "unknown") + " snapshot=" + snapshotName +
       " values=" + stats.serverValues + "->" + stats.values + " (live " + stats.live + ", rules " + stats.rules +
       ", cohort " + stats.cohort + ") attributes=" + stats.attributes + " type=" + stats.accountType +
       (stats.trialsRemoved ? " trials-removed" : "") + " bytes=" + body.length + "->" + out.length,
