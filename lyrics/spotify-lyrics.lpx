@@ -1,40 +1,40 @@
-#!name = Spotify Lyrics Translation (Google / AI)
-#!desc = Requires MITM HTTPS decryption (with a trusted CA certificate) and a proxy node that can reach Google. Free Google Translate by default (no key required). Optional keys with per-provider toggle switches enable: Google Gemini (gemini-helium -> gemini-4-hydrogen -> gemini-3.5-flash-lite -> gemini-3.1-flash-lite) -> official DeepSeek API (deepseek-flash, paid balance) -> official Grok API (grok-4.3; Grok member weekly included usage can cover API calls, otherwise billed per Grok Console) -> Vercel AI Gateway (quality-first affordable Free-Tier priority: deepseek/deepseek-v4.1-flash-1214 -> google/gemini-2.5-flash-lite -> openai/gpt-5-nano -> openai/gpt-4.1-nano) -> OpenRouter (free failover chain via models[]: google/gemma-4-26b-a4b-it:free -> nvidia/nemotron-3.5-lightning:free -> google/gemma-4-31b-it:free; all :free, reasoning disabled, upstream 429 automatically fails over; OpenRouter caps the models array at 3 items including the primary). Optional aiOrder=vercel,grok restricts AI to the listed providers in order and allows Grok fallback even under strictModel -> Cloudflare Workers AI -> Google Translate fallback. Includes a one-shot clearCache switch to wipe the translated-lyrics cache while keeping caching enabled. Explicit *Model fields use only that selected model, disable same-provider fallback and also disable Google Translate fallback plus Google conversion of official zh-Hans alternatives (exact zh-Hant official alternatives still win); failure passes through original lyrics with an error notification. strictModel=true additionally allows only explicitly selected models for multi-model providers (skipping those without one); single-model providers OpenRouter/Cloudflare stay available when enabled.
+#!name = Spotify 歌詞翻譯（Google / AI）
+#!desc = 必須開啟 MITM HTTPS 解密（並安裝信任 CA 憑證）、全域腳本與重寫總開關及可連線 Google 的代理節點才能使用。預設免 Key 使用多端點 Google 翻譯；選填 API Key 後依序啟用 Google Gemini → 官方 DeepSeek → 官方 Grok → Vercel AI Gateway → OpenRouter → Cloudflare → Google 翻譯。支援各供應商獨立開關（use*）、指定模型（*Model）、嚴格模式（strictModel）、自訂順序（aiOrder）、一鍵清快取（clearCache）與重置 AI 冷卻（resetAi）。
 #!openUrl = https://github.com/libertydragonn/spotify-modules
 #!tag = Spotify, Lyrics, Translate
 #!system = iOS,iPadOS,macOS
 #!homepage = https://github.com/libertydragonn/spotify-modules/blob/main/README.md
 #!icon = https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/icons/spotify.png
-#!date = 2026-12-27
+#!date = 2026-12-28
 
 [Argument]
-lang = select,"zh-TW","zh-CN","en","ja","ko","fr","de","es",tag=Target language,desc=Target language code (default zh-TW)
-mode = select,"bilingual","native",tag=Display mode,desc=bilingual (inline original + translation, recommended for iOS Traditional Chinese) or native (Spotify translation menu)
-showModel = switch,true,tag=Show translation model,desc=Append the model badge (e.g. 〔Gemini Helium〕) to the first translated line
-cache = switch,true,tag=Enable translation cache,desc=Cache translated lyrics locally for 7 days (turn off to disable and clear existing script cache)
-clearCache = switch,false,tag=Clear lyric cache once,desc=One-shot: turning this on clears the translated-lyrics cache on the next lyrics request and keeps caching enabled. Turn it off while playing a song then on again to clear once more.
-resetAi = switch,false,tag=Reset AI cooldowns once,desc=One-shot: clears stored AI failure cooldowns and last-error reasons so the next lyrics request retries selected models immediately. Does not clear translation cache or keys. Turn it off while playing a song then on again to reuse. Stored cooldowns are tagged with the script version and active provider/model list and are ignored automatically after a module update or config change, so this switch is usually only needed to retry immediately under an unchanged config. OpenRouter upstream 429 cools down 60s; daily free-tier quota cools down 60m.
-strictModel = switch,false,tag=Only use selected models (no fallback),desc=Strict mode: when on and at least one *Model field is set, multi-model providers (Gemini/DeepSeek/Grok/Vercel) use only explicitly selected models and providers without one are skipped; single-model providers OpenRouter and Cloudflare stay available when enabled with their default or custom single model (no openrouterModel/cfModel required; set useOpenrouter=false/useCloudflare=false to exclude them). Explicit *Model fields already disable Google Translate fallback and Google official zh-Hans conversion; no other AI providers are tried on failure. Ignored with a config warning if no *Model field is set.
-useGemini = switch,true,tag=Enable Google Gemini,desc=Toggle Google Gemini on/off without clearing geminiKey
-geminiKey = input,"",tag=Gemini API Key (optional),desc=Google AI Studio API key. Leave geminiModel blank for the default chain (gemini-helium -> gemini-4-hydrogen -> gemini-3.5-flash-lite -> gemini-3.1-flash-lite). Leave the key blank to skip.
-geminiModel = input,"",tag=Gemini Model (optional),desc=Leave blank for the default Gemini fallback chain. Set a model such as gemini-helium to use ONLY that model (no other Gemini fallbacks).
-useDeepseek = switch,true,tag=Enable official DeepSeek API,desc=Toggle official DeepSeek API (platform.deepseek.com; paid balance) on/off without clearing deepseekKey
-deepseekKey = input,"",tag=DeepSeek API Key (optional),desc=Official DeepSeek API key from platform.deepseek.com (paid balance, not a free tier). Leave blank to skip.
-deepseekModel = input,"",tag=DeepSeek Model (optional),desc=Leave blank for deepseek-flash (DeepSeek-V4.1-Flash-1214 non-thinking JSON mode). Set e.g. deepseek-v4-pro to use ONLY that model (no deepseek-flash fallback).
-useGrok = switch,true,tag=Enable official Grok API,desc=Toggle official Grok API (console.x.ai; all paid plans including Plus include API usage via weekly included usage, otherwise billed per Console) on/off without clearing grokKey
-grokKey = input,"",tag=Grok API Key (optional),desc=Official Grok API key from console.x.ai. All paid Grok membership plans include API access: The X Subscription Plus, Premium, Super and Ultra plans (Plus is the entry plan and includes Grok API; Premium/Super/Ultra add 4x/15x/50x usage versus Plus) and SuperGrok members can sign in with the same Grok account to create a key and call the API directly: API usage counts toward the membership's weekly included usage (the dashboard shows API alongside Chat / Grok Build), so no separate API credit top-up is needed within that allowance (credit balance can be $0.00). Beyond the weekly allowance, Additional usage or top-up rules apply; non-member billing follows Grok Console. Leave blank to skip.
-grokModel = input,"",tag=Grok Model (optional),desc=Leave blank for grok-4.3 (cheapest official Grok with reasoning off). Set e.g. grok-4.7 (low reasoning) to use ONLY that model (no grok-4.3 fallback).
-useVercel = switch,true,tag=Enable Vercel AI Gateway,desc=Toggle Vercel AI Gateway on/off without clearing vercelKey
-vercelKey = input,"",tag=Vercel AI Gateway Key (optional),desc=Vercel AI Gateway API key (Free Tier includes $5/mo credits after adding a payment method). Leave blank to skip.
-vercelModel = input,"",tag=Vercel Model (optional),desc=Leave blank for the quality-first affordable Free-Tier auto chain (deepseek/deepseek-v4.1-flash-1214 -> google/gemini-2.5-flash-lite -> openai/gpt-5-nano -> openai/gpt-4.1-nano). Set e.g. deepseek/deepseek-v4.1-flash-1214 to use ONLY that model (no Gemini 2.5 Lite / GPT nano fallbacks). If you previously pinned google/gemini-2.5-flash-lite or legacy google/gemini-3.5-flash-lite, clear it to get the new primary. Avoid high-cost models like openai/gpt-4o.
-useOpenrouter = switch,true,tag=Enable OpenRouter,desc=Toggle OpenRouter on/off without clearing openrouterKey
-openrouterKey = input,"",tag=OpenRouter API Key (optional),desc=OpenRouter API key. Leave blank to skip.
-openrouterModel = input,"",tag=OpenRouter Model (optional),desc=Leave blank for the free failover chain (google/gemma-4-26b-a4b-it:free -> nvidia/nemotron-3.5-lightning:free -> google/gemma-4-31b-it:free; all :free, reasoning disabled; OpenRouter caps the models array at 3 items including the primary). Setting google/gemma-4-26b-a4b-it:free explicitly uses the same chain. Any other model ID is used ONLY by itself (e.g. openrouter/free random free router, or paid deepseek/deepseek-v4.1-flash-1214 with OpenRouter credits).
-useCloudflare = switch,true,tag=Enable Cloudflare AI,desc=Toggle Cloudflare Workers AI on/off without clearing cfAccountId/cfToken
-cfAccountId = input,"",tag=Cloudflare Account ID (optional),desc=Cloudflare Account ID (hex) for Workers AI fallback. Must be set with cfToken.
-cfToken = input,"",tag=Cloudflare API Token (optional),desc=Cloudflare Workers AI API token. Leave blank to skip.
-cfModel = input,"",tag=Cloudflare Model (optional),desc=Leave blank for @cf/meta/llama-3.3-70b-instruct-fp8-fast. Set a model ID to use ONLY that model.
-aiOrder = input,"",tag=AI provider order (optional),desc=Leave blank for the default order (Gemini -> DeepSeek -> Grok -> Vercel -> OpenRouter -> Cloudflare). Or enter a comma-separated allowlist/order of providers, e.g. vercel,grok to use Vercel first and fall back to Grok when Vercel fails. Valid keys: gemini, deepseek, grok, vercel, openrouter, cloudflare (aliases google, xai, or, cf). Only the listed providers are called. Under strictModel=true a provider named here may use its default model even without an explicit *Model (e.g. grok uses grok-4.3, vercel uses its DeepSeek default chain), so Vercel -> Grok fallback works with strictModel on.
+lang = select,"zh-TW","zh-CN","en","ja","ko","fr","de","es",tag=目標語言（lang）,desc=選擇翻譯目標語言代碼（預設 zh-TW）
+mode = select,"bilingual","native",tag=顯示模式（mode）,desc=bilingual 直接在每句歌詞下方內嵌譯文（推薦）；native 寫入 Spotify 原生翻譯選單
+showModel = switch,true,tag=顯示翻譯模型標籤（showModel）,desc=在每首歌第一句譯文尾端加上模型標籤（例如 〔Gemini Helium〕）；命中快取會顯示 ·快取
+cache = switch,true,tag=啟用本機翻譯快取（cache）,desc=在本機保留 7 天翻譯快取；關閉會停用並自動清除已存的 spotify_lyrics_cache_v1
+clearCache = switch,false,tag=清除歌詞快取一次（clearCache）,desc=一次性動作：開啟後下次歌詞請求會清空腳本翻譯快取並維持快取開啟；要再清一次請關閉並播一首歌後再開
+resetAi = switch,false,tag=重置 AI 冷卻一次（resetAi）,desc=一次性動作：開啟後下次歌詞請求會清除 AI 冷卻狀態與延遲歷史（不清快取、不清 Key）；更新外掛或改設定會自動失效舊冷卻
+strictModel = switch,false,tag=嚴格模型模式（strictModel）,desc=開啟且至少填一個 *Model（或 aiOrder）時，多模型供應商只允許指定模型、失敗直接保留原文不退回 Google；未填任何 *Model 時會被忽略
+useGemini = switch,true,tag=啟用 Google Gemini,desc=關閉可暫停使用而不需清空 geminiKey
+geminiKey = input,"",tag=Gemini API Key（選填）,desc=Google AI Studio API Key；留空則跳過
+geminiModel = input,"",tag=Gemini 模型（選填）,desc=留空走預設鏈（gemini-helium → gemini-4-hydrogen → gemini-3.5-flash-lite → gemini-3.1-flash-lite）；填了只使用該模型
+useDeepseek = switch,true,tag=啟用官方 DeepSeek API,desc=platform.deepseek.com 付費餘額制；關閉可暫停而不需清空 deepseekKey
+deepseekKey = input,"",tag=DeepSeek API Key（選填）,desc=官方 DeepSeek API Key（需儲值餘額）；留空則跳過
+deepseekModel = input,"",tag=DeepSeek 模型（選填）,desc=留空用預設 deepseek-flash（非思考 JSON 模式）；填了如 deepseek-v4-pro 則只使用該模型
+useGrok = switch,true,tag=啟用官方 Grok API,desc=console.x.ai；所有付費方案含 Plus 皆計入每週 included usage，關閉可暫停而不需清空 grokKey
+grokKey = input,"",tag=Grok API Key（選填）,desc=官方 Grok API Key（console.x.ai 建立）；留空則跳過
+grokModel = input,"",tag=Grok 模型（選填）,desc=留空用預設 grok-4.3；填了如 grok-4.7（low reasoning）則只使用該模型
+useVercel = switch,true,tag=啟用 Vercel AI Gateway,desc=Free Tier 綁卡驗證後每月含 $5 免費額度；關閉可暫停而不需清空 vercelKey
+vercelKey = input,"",tag=Vercel API Key（選填）,desc=Vercel AI Gateway API Key；留空則跳過
+vercelModel = input,"",tag=Vercel 模型（選填）,desc=留空用預設鏈（deepseek/deepseek-v4.1-flash-1214 → google/gemini-2.5-flash-lite → openai/gpt-5-nano → openai/gpt-4.1-nano）；勿填 openai/gpt-4o 等高價模型
+useOpenrouter = switch,true,tag=啟用 OpenRouter,desc=免費層每分鐘 20 次、每日 50 次（儲值 $10 後每日 1,000 次）；關閉可暫停而不需清空 openrouterKey
+openrouterKey = input,"",tag=OpenRouter API Key（選填）,desc=OpenRouter API Key；留空則跳過
+openrouterModel = input,"",tag=OpenRouter 模型（選填）,desc=留空或填 google/gemma-4-26b-a4b-it:free 會走免費接替鏈；填其他模型則只使用該模型
+useCloudflare = switch,true,tag=啟用 Cloudflare Workers AI,desc=需同時填入 Account ID 與 API Token；關閉可暫停而不需清空金鑰
+cfAccountId = input,"",tag=Cloudflare Account ID（選填）,desc=32 位 hex Account ID，需與 cfToken 同時填寫
+cfToken = input,"",tag=Cloudflare API Token（選填）,desc=Cloudflare Workers AI API Token；留空則跳過
+cfModel = input,"",tag=Cloudflare 模型（選填）,desc=留空用預設 @cf/meta/llama-3.3-70b-instruct-fp8-fast；填了只使用該模型
+aiOrder = input,"",tag=自訂 AI 供應商順序（aiOrder）,desc=選填；半形逗號分隔且只呼叫列出的供應商（例：vercel,grok），可用 gemini／deepseek／grok／vercel／openrouter／cloudflare；留空用預設順序
 
 [Rule]
 AND,((PROTOCOL, QUIC), (DOMAIN-SUFFIX, spotify.com), (DOMAIN-KEYWORD, spclient)),REJECT

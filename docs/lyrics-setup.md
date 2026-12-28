@@ -66,7 +66,7 @@
 
 一次性動作，**不關閉快取、不清 Key**。
 
-- **Loon（原生開關，一鍵）**：打開歌詞外掛 → 把 **`Clear lyric cache once`** 開關打開。下一次歌詞請求會先清空 `spotify_lyrics_cache_v1`，該次請求立即重新翻譯並寫回新快取；之後即使開關留在開啟狀態也只清一次，快取照常運作。要再清一次：把開關關掉，播任意一首外語歌讓腳本看到關閉狀態後，再打開。
+- **Loon（原生開關，一鍵）**：打開歌詞外掛 → 把 **`清除歌詞快取一次（clearCache）`** 開關打開。下一次歌詞請求會先清空 `spotify_lyrics_cache_v1`，該次請求立即重新翻譯並寫回新快取；之後即使開關留在開啟狀態也只清一次，快取照常運作。要再清一次：把開關關掉，播任意一首外語歌讓腳本看到關閉狀態後，再打開。
 - **Surge / Shadowrocket**：模組 →「編輯參數」把 `clearCache` 由 `false` 改成 `true`，或直接填新的任意字串（例如 `clear2`）。下次歌詞請求會清除一次並保持快取開啟；要再清一次可填另一個新字串，或改回 `false` 並播一首歌後再設 `true`。
 - **Stash（5.0+ 原生開關，一鍵）**：覆寫詳情 →「參數」→ 打開 **`清除歌詞快取一次（clearCache）`** 後點「儲存並套用」（規則同 Loon）；舊版可於 BoxJs 或 `argument` 調整。
 - **Quantumult X**：在 `$prefs` 設 `spotify_lyrics_clear_cache=true`（或任何非 `false` 的新字串）；要再清一次請改為另一個新字串，或先設 `false` 並播一首歌後再設 `true`。
@@ -80,7 +80,7 @@
 - 當某供應商被標記 `cooldown`（失敗、限流、逾時、401／402／403 等）時，插件會把最後錯誤原因保存在 `spotify_lyrics_ai_state_v1`（金鑰已遮罩）；下一首的日誌會顯示 `xxx: cooldown (last error: HTTP ...)`，可直接看出是金鑰、權限、額度、逾時還是網路問題。
 - **自動失效**：冷卻狀態會標記 script 版本（`SCRIPT_VERSION`）與目前供應商／模型設定的指紋。**更新 script 或更改供應商／模型／`strictModel` 設定後，舊冷卻會自動忽略**，下一首直接重試，不需要手動 reset。
 - **同一設定下想立刻重試**：
-  - **Loon**：打開 `Reset AI cooldowns once` 開關。
+  - **Loon**：打開 `重置 AI 冷卻一次（resetAi）` 開關。
   - **Surge／Shadowrocket**：把 `resetAi` 由 `false` 改為 `true`（或新字串）。
   - **Stash（5.0+）**：覆寫詳情 →「參數」→ 打開 `重置 AI 冷卻一次（resetAi）` 後點「儲存並套用」；舊版可於 BoxJs 或 `argument` 設 `resetAi=true`。
   - **Quantumult X**：`$prefs` 設 `spotify_lyrics_reset_ai=true`。
