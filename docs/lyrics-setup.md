@@ -38,14 +38,21 @@
 - **Stash**：直接在 `argument` 調整。
 - **Quantumult X**：
   1. **正確匯入位置**：到 **重寫 → 規則資源 → `+`** 加入 `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/spotify-lyrics.conf`（**不要**匯入到「配置文件 → 下載配置」，否則會報 `hostname = ...` 語法錯誤）。接著打開 **「重寫」** 與 **「MitM」** 兩個總開關，並生成／信任 MitM CA 證書。
-  2. **方式一：自託管本機設定頁（推薦，零第三方依賴）**：QX 的 `.conf` 沒有圖形參數介面，本倉庫提供零依賴 `HTTP Backend` 設定頁。在 QX 配置文件的 `[http_backend]` 區塊加入以下一行（或在首頁打開 **HTTP Backend** 後新增）：
+  2. **方式一：自託管本機設定頁（推薦，零第三方依賴）**：QX 的 `.conf` 沒有圖形參數介面，本倉庫提供零依賴 `HTTP Backend` 設定頁。可用介面新增或直接編輯配置文件：
+     - **介面新增（HTTP Backend → 新增）欄位填寫**：
+       - **標籤**：`Spotify Lyrics Settings`（或任意易辨識名稱）
+       - **主機名**：**留空不填**（走本機 `127.0.0.1`；不要填其他網域，否則會被腳本的本機安全檢查攔截）
+       - **處理請求的路徑 `*`**：`^/spotify-lyrics/?`
+       - **腳本路徑 `*`**：直接貼上 `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/scripts/spotify-lyrics-qx-ui.js`（**不要**點右邊的「本地」按鈕）
+       - 點右上角 `✓` 儲存，返回確認 **HTTP Backend 總開關**、剛新增的項目與 **QX VPN** 皆為開啟狀態。
+     - **或手動編輯配置文件 `[http_backend]`**：
 
-     ```ini
-     [http_backend]
-     https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/scripts/spotify-lyrics-qx-ui.js, tag=Spotify Lyrics Settings, path=^/spotify-lyrics/?, enabled=true
-     ```
+       ```ini
+       [http_backend]
+       https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/scripts/spotify-lyrics-qx-ui.js, tag=Spotify Lyrics Settings, path=^/spotify-lyrics/?, enabled=true
+       ```
 
-     開啟 QX 與 HTTP Backend 後，用 Safari 開啟 `http://127.0.0.1:9999/spotify-lyrics/`，即可像 Loon 一樣設定 `lang`／`mode`／AI Key／獨立開關／模型、檢視快取與冷卻狀態、一鍵清快取或重置 AI 冷卻。金鑰只寫入 `$prefs` 並做遮罩顯示（不回顯明文），僅允許本機 `Host` 與 CSRF Token 驗證的請求。
+     開啟 QX 與 HTTP Backend 後，用 Safari 開啟 `http://127.0.0.1:9999/spotify-lyrics/`（若在 QX 的 HTTP Backend 頁面改過埠號，請將 `9999` 換成自訂埠號），即可像 Loon 一樣設定 `lang`／`mode`／AI Key／獨立開關／模型、檢視快取與冷卻狀態、一鍵清快取或重置 AI 冷卻。金鑰只寫入 `$prefs` 並做遮罩顯示（不回顯明文），僅允許本機 `Host` 與 CSRF Token 驗證的請求。設定完成後，確認 **重寫** 與 **MitM** 總開關已開啟，再於 Spotify 播一首**未快取過的新外語歌**（或先清除 Spotify 快取）測試。
   3. **方式二：BoxJs 訂閱（選用）**：若你已安裝 BoxJs，可訂閱：
      `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/spotify-lyrics.boxjs.json`
   4. **方式三：手動寫入 `$prefs` 鍵名**：
