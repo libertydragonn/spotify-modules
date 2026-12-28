@@ -14,12 +14,12 @@
 
 ## 相容性與已驗證版本
 
-本文件最後對照更新：**2026-12-27**。
+本文件最後對照更新：**2026-12-28**。
 
 | 模組 | 對照 Spotify 版本 | 驗證方式與注意事項 |
 | :--- | :--- | :--- |
 | `full` / `lite` | **Spotify iOS 9.2.x** | 以 9.2.x 的帳號屬性與 `bootstrap`／`customize` protobuf 結構為基準，並有單元測試覆蓋 Premium 偵測、屬性改寫與未知欄位保留。`lite` 注入的屬性清單集中於 `lite/scripts/spotify-proto.js` 的 `PREMIUM_ATTRIBUTES`，方便 Spotify 更改屬性名稱（`ads`、`high-bitrate`、`unrestricted`、`subscription-enddate` 等）時單點更新；巢狀結構變動仍需手動跟進。 |
-| `lyrics` | **Spotify iOS 9.2.10**（App 9.2.10.3040／iOS 27.3.1） | 2026-12-27 於實機 PacketTunnel 日誌確認歌詞請求、AI 翻譯、雙語顯示與官方翻譯重用。Spotify 後端欄位或歌詞格式變動仍可能造成解析失敗。 |
+| `lyrics` | **Spotify iOS 9.2.10**（App 9.2.10.3040／iOS 27.3.1） | 已於 **Loon 與 Shadowrocket** 實機測試確認可用（2026-12-27 實機 PacketTunnel 日誌確認歌詞請求、AI 翻譯、雙語顯示與官方翻譯重用）。Spotify 後端欄位或歌詞格式變動仍可能造成解析失敗。 |
 
 - 其他 9.2.x 小版本通常相容，但未逐版實機驗證；低於 9.2 或未來大版本不保證可用。
 - 若 Spotify 更新後功能失效（例如畫面沒有翻譯、日誌只有 `pass-through`、`missing lyrics lines` 或回應解析錯誤），請先確認 App 版本是否已超出上表；回報時請附上 **Spotify App 版本（設定 → 關於）**、**iOS 版本**，以及相關的 `spotify-lyrics:`／`spotify-proto:` 日誌與 `ver=`（不要貼出 API Key 或完整憑證）。
@@ -35,13 +35,13 @@
 
 本倉庫僅支援 **iOS / iPadOS** 平台，**macOS 僅 Quantumult X 與 Shadowrocket 支援**（不支援 Android、Windows 或網頁版 Spotify）。下列 App 皆需於非中國大陸區 Apple App Store 下載：
 
-| 代理用戶端 | 支援平台 | 支援格式與模組 | App Store 連結 |
-| :--- | :--- | :--- | :--- |
-| Shadowrocket | iOS / iPadOS / macOS | `.module`（`full` / `lite` / `lyrics`） | [App Store](https://apps.apple.com/app/id932747118) |
-| Surge | iOS / iPadOS | `.module`（`full` / `lite` / `lyrics`） | [App Store](https://apps.apple.com/app/id1442620678) |
-| Loon | iOS / iPadOS | `.lpx` / `.plugin`（`full` / `lite` / `lyrics`） | [App Store](https://apps.apple.com/app/id1373567447) |
-| Quantumult X | iOS / iPadOS / macOS | `.conf`（`lite` / `lyrics`） | [App Store](https://apps.apple.com/app/id1443988620) |
-| Stash | iOS / iPadOS | `.stoverride`（`lite` / `lyrics`） | [App Store](https://apps.apple.com/app/id1596063349) |
+| 代理用戶端 | 支援平台 | 支援格式與模組 | 實機測試狀態 | App Store 連結 |
+| :--- | :--- | :--- | :--- | :--- |
+| Shadowrocket | iOS / iPadOS / macOS | `.module`（`full` / `lite` / `lyrics`） | 已實機測試可用 | [App Store](https://apps.apple.com/app/id932747118) |
+| Surge | iOS / iPadOS | `.module`（`full` / `lite` / `lyrics`） | 格式相容（未實機測試） | [App Store](https://apps.apple.com/app/id1442620678) |
+| Loon | iOS / iPadOS | `.lpx` / `.plugin`（`full` / `lite` / `lyrics`） | 已實機測試可用 | [App Store](https://apps.apple.com/app/id1373567447) |
+| Quantumult X | iOS / iPadOS / macOS | `.conf`（`lite` / `lyrics`） | 格式相容（未實機測試） | [App Store](https://apps.apple.com/app/id1443988620) |
+| Stash | iOS / iPadOS | `.stoverride`（`lite` / `lyrics`） | 格式相容（未實機測試） | [App Store](https://apps.apple.com/app/id1596063349) |
 
 ## 接下來
 
