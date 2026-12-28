@@ -37,7 +37,7 @@
 - **Loon**：外掛參數使用**原生 iOS 開關按鈕（`switch`）**管理 `showModel`、`cache`、`clearCache`、`resetAi`、`strictModel`、`useGemini`、`useDeepseek`、`useGrok`、`useVercel`、`useOpenrouter`、`useCloudflare`（可一鍵切換而不清空 Key），並支援填入 `geminiKey`、`deepseekKey`、`grokKey`、`vercelKey`、`openrouterKey` 等，以及選填的 `geminiModel`、`deepseekModel`、`grokModel`、`vercelModel`、`openrouterModel`、`cfModel`。**注意**：除了開啟外掛與 MITM 外，還必須開啟 Loon 全域的 **MITM、腳本（Script）、重寫（Rewrite）** 總開關並重連 VPN。
 - **Stash**：直接在 `argument` 調整。
 - **Quantumult X**：
-  1. **正確匯入位置**：到 **重寫 → 規則資源 → `+`** 加入 `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/spotify-lyrics.conf`（**不要**匯入到「配置文件 → 下載配置」，否則會報 `hostname = ...` 語法錯誤）。接著打開 **「重寫」** 與 **「MitM」** 兩個總開關，並生成／信任 MitM CA 證書。
+  1. **正確匯入位置**：到 **重寫 → 規則資源 → `+`** 加入 `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/spotify-lyrics.conf`（**不要**匯入到「配置文件 → 下載配置」，否則會報 `hostname = ...` 語法錯誤）。接著打開 **「重寫」** 與 **「MitM」** 兩個總開關，並生成／信任 MitM CA 證書。若代理節點訂閱（例如 `hy2://`、Clash、Surge 或 Base64）匯入失敗，請見 [Quantumult X 匯入節點與訂閱連結注意事項](install.md#quantumult-x-匯入節點與訂閱連結注意事項)。
   2. **方式一：自託管本機設定頁（推薦，零第三方依賴）**：QX 的 `.conf` 沒有圖形參數介面，本倉庫提供零依賴 `HTTP Backend` 設定頁。可用介面新增或直接編輯配置文件：
      - **介面新增（HTTP Backend → 新增）欄位填寫**：
        - **標籤**：`Spotify Lyrics Settings`（或任意易辨識名稱）

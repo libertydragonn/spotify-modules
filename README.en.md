@@ -45,7 +45,7 @@ Works out of the box with **no API key** using multi-endpoint Google Translate, 
 | Quantumult X (`.conf`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/spotify-lyrics.conf` |
 | Stash (`.stoverride`) | `https://raw.githubusercontent.com/libertydragonn/spotify-modules/main/lyrics/spotify-lyrics.stoverride` |
 
-> **Quantumult X users:** add `.conf` under **Rewrite → Resource** (not as a full profile). Use the built-in **self-hosted HTTP Backend settings page** or **BoxJs subscription** to configure AI keys and toggles — see [Setup & troubleshooting (Traditional Chinese)](docs/lyrics-setup.md#設定方式).
+> **Quantumult X users:** add `.conf` under **Rewrite → Resource** (not as a full profile). Use the built-in **self-hosted HTTP Backend settings page** or **BoxJs subscription** to configure AI keys and toggles — see [Setup & troubleshooting (Traditional Chinese)](docs/lyrics-setup.md#設定方式). For non-QX-native proxy node subscriptions (Clash / Surge / Base64 / `hy2://`), configure `resource_parser_url` first — see [QX node & subscription notes (Traditional Chinese)](docs/install.md#quantumult-x-匯入節點與訂閱連結注意事項).
 
 ## Documentation
 
@@ -62,7 +62,7 @@ Works out of the box with **no API key** using multi-endpoint Google Translate, 
 | [Security & build](docs/security.md) | Hardening, MITM rules, build and tests |
 
 > [!NOTE]
-> **Compatibility:** **Tested and confirmed working on Loon, Shadowrocket, and Surge.** The current target is **Spotify iOS 9.2.x** (`lyrics` verified on a real device with Spotify 9.2.10 / app 9.2.10.3040 / iOS 27.3.1; Quantumult X and Stash are supported by format and unit tests). Spotify backend changes may break field parsing or features; see [Compatibility & verified versions (Traditional Chinese)](docs/install.md#相容性與已驗證版本). When reporting an issue, include your Spotify app version and the relevant module log lines (never share API keys).
+> **Compatibility:** **Tested and confirmed working on Loon, Shadowrocket, Surge, and Quantumult X.** The current target is **Spotify iOS 9.2.x** (`lyrics` verified on a real device with Spotify 9.2.10 / app 9.2.10.3040 / iOS 27.3.1; Stash is supported by format and unit tests). Spotify backend changes may break field parsing or features; see [Compatibility & verified versions (Traditional Chinese)](docs/install.md#相容性與已驗證版本). When reporting an issue, include your Spotify app version and the relevant module log lines (never share API keys).
 
 ## Build & test
 
