@@ -1,6 +1,6 @@
 #!name=Spotify 歌詞翻譯（純 Google 輕量版）
 #!desc=必須開啟 MITM HTTPS 解密（並安裝信任 CA 憑證）與可連線 Google 的代理節點才能使用；Spotify 最低系統需求為 iOS / iPadOS 16.1+（macOS 桌面版未實測）。免 API Key 純多端點 Google 翻譯輕量版（移除 AI 供應商邏輯，體積更小、適合舊機／3–4GB RAM 裝置），與完整版 lyrics 請擇一啟用。修改參數請使用「編輯參數」。
-#!icon=https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/icons/spotify.png
+#!icon=https://raw.githubusercontent.com/libertydragonn/spotify-modules/baedea61ad9020e71a94e2d8907eb1b23736a177/icons/spotify.png
 #!homepage=https://github.com/libertydragonn/spotify-modules
 #!arguments=lang:zh-TW,mode:bilingual,showModel:true,cache:true,clearCache:false
 #!arguments-desc=【一般設定】\nlang：目標語言（預設 zh-TW，可改 zh-CN、en、ja、ko 等）\nmode：顯示模式，bilingual（雙語內嵌，推薦）或 native（原生選單）\nshowModel：首句譯文顯示來源標籤（true / false）\ncache：啟用 7 天本機翻譯快取（改 false 會停用並清空快取）\nclearCache：改 true（或新字串如 clear2）清一次快取並維持快取開啟
@@ -12,7 +12,7 @@ AND,((PROTOCOL,QUIC),(DOMAIN-SUFFIX,spotify.com),(DOMAIN-KEYWORD,spclient)),REJE
 http-request ^https:\/\/(?:[\w-]+-)?spclient(?:\.wg)?\.spotify\.com(?::443)?\/color-lyrics\/v2\/(?:download\/)?track\/ header-del if-none-match
 
 [Script]
-Spotify 歌詞翻譯（輕量版） = type=http-response, pattern=^https:\/\/(?:[\w-]+-)?spclient(?:\.wg)?\.spotify\.com(?::443)?\/color-lyrics\/v2\/(?:download\/)?track\/, script-path=https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/lyrics/scripts/spotify-lyrics-lite.js, requires-body=true, binary-body-mode=true, max-size=2097152, timeout=10, argument="lang={{{lang}}}&mode={{{mode}}}&showModel={{{showModel}}}&cache={{{cache}}}&clearCache={{{clearCache}}}"
+Spotify 歌詞翻譯（輕量版） = type=http-response, pattern=^https:\/\/(?:[\w-]+-)?spclient(?:\.wg)?\.spotify\.com(?::443)?\/color-lyrics\/v2\/(?:download\/)?track\/, script-path=https://raw.githubusercontent.com/libertydragonn/spotify-modules/baedea61ad9020e71a94e2d8907eb1b23736a177/lyrics/scripts/spotify-lyrics-lite.js, requires-body=true, binary-body-mode=true, max-size=2097152, timeout=10, argument="lang={{{lang}}}&mode={{{mode}}}&showModel={{{showModel}}}&cache={{{cache}}}&clearCache={{{clearCache}}}"
 
 [MITM]
 hostname = %APPEND% spclient.spotify.com, spclient.wg.spotify.com, *-spclient.spotify.com, *-spclient.wg.spotify.com

@@ -4,7 +4,7 @@
 #!tag = Spotify, Lyrics, Translate, Lite
 #!system = iOS,iPadOS,macOS
 #!homepage = https://github.com/libertydragonn/spotify-modules
-#!icon = https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/icons/spotify.png
+#!icon = https://raw.githubusercontent.com/libertydragonn/spotify-modules/baedea61ad9020e71a94e2d8907eb1b23736a177/icons/spotify.png
 #!date = 2026-12-28
 
 [Argument]
@@ -24,4 +24,4 @@ AND,((PROTOCOL, QUIC), (DOMAIN-SUFFIX, spotify.com), (DOMAIN-KEYWORD, spclient))
 hostname = spclient.spotify.com, spclient.wg.spotify.com, *-spclient.spotify.com, *-spclient.wg.spotify.com
 
 [Script]
-http-response ^https:\/\/(?:[\w-]+-)?spclient(?:\.wg)?\.spotify\.com(?::443)?\/color-lyrics\/v2\/(?:download\/)?track\/ script-path=https://raw.githubusercontent.com/libertydragonn/spotify-modules/stable/lyrics/scripts/spotify-lyrics-lite.js, requires-body=true, binary-body-mode=true, timeout=10, argument=[{lang},{mode},{showModel},{cache},{clearCache}], tag=Spotify Lyrics Translate Lite
+http-response ^https:\/\/(?:[\w-]+-)?spclient(?:\.wg)?\.spotify\.com(?::443)?\/color-lyrics\/v2\/(?:download\/)?track\/ script-path=https://raw.githubusercontent.com/libertydragonn/spotify-modules/baedea61ad9020e71a94e2d8907eb1b23736a177/lyrics/scripts/spotify-lyrics-lite.js, requires-body=true, binary-body-mode=true, timeout=10, argument=[{lang},{mode},{showModel},{cache},{clearCache}], tag=Spotify Lyrics Translate Lite
