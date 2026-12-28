@@ -1,5 +1,5 @@
 #!name = Spotify 歌詞翻譯（純 Google 輕量版）
-#!desc = 必須開啟 MITM HTTPS 解密（並安裝信任 CA 憑證）、全域腳本與重寫總開關及可連線 Google 的代理節點才能使用；Spotify 最低系統需求為 iOS / iPadOS 16.1+（macOS 測試版可能不穩定）。免 API Key 純多端點 Google 翻譯輕量版（移除 AI 供應商邏輯，體積更小、適合舊機／3–4GB RAM 裝置），與完整版 lyrics 請擇一啟用。
+#!desc = 必須開啟 MITM HTTPS 解密（並安裝信任 CA 憑證）、全域腳本與重寫總開關及可連線 Google 的代理節點才能使用；Spotify 最低系統需求為 iOS / iPadOS 16.1+（macOS 桌面版未實測）。免 API Key 純多端點 Google 翻譯輕量版（移除 AI 供應商邏輯，體積更小、適合舊機／3–4GB RAM 裝置），與完整版 lyrics 請擇一啟用。
 #!openUrl = https://github.com/libertydragonn/spotify-modules
 #!tag = Spotify, Lyrics, Translate, Lite
 #!system = iOS,iPadOS,macOS

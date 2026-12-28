@@ -3,7 +3,7 @@
 [← 返回 README](../README.md) · [English overview](../README.en.md)
 
 > [!IMPORTANT]
-> **僅支援 Apple 平台（iOS / iPadOS / macOS；不支援 Android、Windows 或網頁版 Spotify），且必須開啟 MITM HTTPS 解密並連接代理節點才能使用。**（**Spotify 官方最低系統需求為 iOS / iPadOS 16.1+**，低於 16.1 無法安裝新版 Spotify，不保證可順利運行。實機驗證以 iOS 為主；Surge 與 Stash 皆有獨立 macOS 版本，Loon 的 macOS 版尚在測試中可能不穩定。）
+> **本倉庫模組針對 Spotify iOS / iPadOS App（需 iOS / iPadOS 16.1+）設計與驗證；不支援 Android、Windows 或網頁版 Spotify，且必須開啟 MITM HTTPS 解密並連接代理節點才能使用。**（Spotify macOS 桌面版須從官網下載、非 Mac App Store，架構與 iOS 不同：**`full`／`lite` 不適用於 macOS 桌面版**；`lyrics`／`lyrics-lite` 在 macOS 桌面版僅屬實驗性、尚未實機驗證。）
 
 ## 風險與免責聲明
 
@@ -22,6 +22,7 @@
 | `lyrics` / `lyrics-lite` | **Spotify iOS 9.2.10**（App 9.2.10.3040／iOS 27.3.1；最低 **iOS 16.1+**） | `lyrics` 已於 **Loon、Shadowrocket、Surge、Quantumult X 與 Stash**（全 5 款用戶端）實機測試確認可用（2026-12-27～28 實機驗證歌詞請求、AI 翻譯、雙語顯示與官方翻譯重用，含 Quantumult X v1.9.1-build976 自託管 HTTP Backend 設定頁與 Stash 5.1.2 原生覆寫參數表單）。`lyrics-lite` 與完整版共用同一套非 AI Google 翻譯與 protobuf／JSON 改寫管線，並有獨立單元測試覆蓋。Spotify 後端欄位或歌詞格式變動仍可能造成解析失敗。 |
 
 - **最低作業系統需求**：Apple App Store 與 Spotify 官方支援頁面目前要求 **iOS / iPadOS 16.1 或以上**；低於 iOS 16.1 無法安裝新版 Spotify 9.2.x，本倉庫模組亦不保證可順利運作。
+- **macOS 桌面版說明**：Spotify Mac 版須從 spotify.com 官網下載（非 Mac App Store，採 Chromium/CEF 架構、版本號 `1.2.x`），與 iOS 9.2.x 介面及 API 不同——`full`（內含 `ios-*` 旗標快照）與 `lite`（`platform=iphone → ipad`）**不適用於 macOS 桌面版**；`lyrics`／`lyrics-lite` 雖支援 JSON 回應格式，但須仰賴 Surge Mac／Stash Mac 的系統代理與 MITM 能否順利解密 `spclient` 流量，目前**尚未實機驗證**（Mac 桌面端一般建議改用桌面專用生態工具，例如 Spicetify 或原生歌詞工具）。
 - 其他 9.2.x 小版本通常相容，但未逐版實機驗證；低於 9.2 或未來大版本不保證可用。
 - 若 Spotify 更新後功能失效（例如畫面沒有翻譯、日誌只有 `pass-through`、`missing lyrics lines` 或回應解析錯誤），請先確認 App 版本是否已超出上表；回報時請附上 **Spotify App 版本（設定 → 關於）**、**iOS 版本**，以及相關的 `spotify-lyrics:`／`spotify-lyrics-lite:`／`spotify-proto:` 日誌與 `ver=`（不要貼出 API Key 或完整憑證）。
 
@@ -79,9 +80,9 @@ anytls=example.com:443, password=pwd, over-tls=true, tls-host=apple.com, udp-rel
 
 ## 支援平台與代理用戶端
 
-本倉庫僅支援 **iOS / iPadOS / macOS**（**Spotify 官方最低系統需求為 iOS / iPadOS 16.1+**，低於 16.1 無法安裝新版 Spotify，不保證可順利運行；**不支援 Android、Windows 或網頁版 Spotify**；實機驗證以 iOS 為主）。iOS／iPadOS 版皆需於非中國大陸區 Apple App Store 下載；**Surge** 與 **Stash** 另有官網獨立 macOS 版，**Loon** 的 macOS 版（[Loon4Mac](https://github.com/Loon0x00/Loon4Mac)）目前仍在測試階段、可能尚不穩定：
+本倉庫模組針對 **Spotify iOS / iPadOS App（最低 iOS / iPadOS 16.1+）** 設計與驗證；**不支援 Android、Windows 或網頁版 Spotify**。下表「代理工具平台」欄位指**代理工具本身**可安裝的系統（**Surge** 與 **Stash** 另有官網獨立 macOS 版，**Loon** 的 [Loon4Mac](https://github.com/Loon0x00/Loon4Mac) 仍在測試中可能不穩定）；對於 **Spotify macOS 桌面版**（官網下載，非 Mac App Store），`full`／`lite` **不適用**，`lyrics`／`lyrics-lite` 僅屬實驗性且**尚未實機驗證**。iOS／iPadOS 版皆需於非中國大陸區 Apple App Store 下載：
 
-| 代理用戶端 | 支援平台 | 支援格式與模組 | 實機測試狀態 | 下載連結 |
+| 代理用戶端 | 代理工具平台 | 支援格式與模組 | 實機測試狀態 | 下載連結 |
 | :--- | :--- | :--- | :--- | :--- |
 | Shadowrocket | iOS / iPadOS / macOS | `.module`（`full` / `lite` / `lyrics` / `lyrics-lite`） | 已實機測試可用（iOS） | [App Store](https://apps.apple.com/app/id932747118) |
 | Surge | iOS / iPadOS / macOS（獨立版） | `.module`（`full` / `lite` / `lyrics` / `lyrics-lite`） | 已實機測試可用（iOS） | [App Store](https://apps.apple.com/app/id1442620678) · [macOS](https://nssurge.com/) |
