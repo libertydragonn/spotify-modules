@@ -34,7 +34,7 @@
 
 ### Loon / Stash / Quantumult X
 
-- **Loon**：外掛參數使用**原生 iOS 開關按鈕（`switch`）**管理 `showModel`、`cache`、`clearCache`、`resetAi`、`strictModel`、`useGemini`、`useDeepseek`、`useGrok`、`useVercel`、`useOpenrouter`、`useCloudflare`（可一鍵切換而不清空 Key），並支援填入 `geminiKey`、`deepseekKey`、`grokKey`、`vercelKey`、`openrouterKey` 等，以及選填的 `geminiModel`、`deepseekModel`、`grokModel`、`vercelModel`、`openrouterModel`、`cfModel`。
+- **Loon**：外掛參數使用**原生 iOS 開關按鈕（`switch`）**管理 `showModel`、`cache`、`clearCache`、`resetAi`、`strictModel`、`useGemini`、`useDeepseek`、`useGrok`、`useVercel`、`useOpenrouter`、`useCloudflare`（可一鍵切換而不清空 Key），並支援填入 `geminiKey`、`deepseekKey`、`grokKey`、`vercelKey`、`openrouterKey` 等，以及選填的 `geminiModel`、`deepseekModel`、`grokModel`、`vercelModel`、`openrouterModel`、`cfModel`。**注意**：除了開啟外掛與 MITM 外，還必須開啟 Loon 全域的 **MITM、腳本（Script）、重寫（Rewrite）** 總開關並重連 VPN。
 - **Stash**：直接在 `argument` 調整。
 - **Quantumult X**：請在 `$prefs` 寫入對應鍵名：
   - 金鑰：`spotify_lyrics_gemini_key`、`spotify_lyrics_deepseek_key`、`spotify_lyrics_grok_key`、`spotify_lyrics_vercel_key`、`spotify_lyrics_openrouter_key`、`spotify_lyrics_cf_account_id`、`spotify_lyrics_cf_token`。
@@ -77,7 +77,7 @@
 **判斷是哪一層快取**：看日誌有沒有當次的 `spotify-lyrics: format=...` 與 `ai=[...]`。
 
 - **有** → 是插件在翻譯，可看 `ai=[...]` 與 `via ...` 確認用了哪個模型。
-- **完全沒有** → Spotify 沒發請求，是 **Spotify App 快取**；請播一首從未聽過的外語歌，或清 Spotify 快取後重開。`clearCache` 的通知也會提醒這件事。
+- **完全沒有** → **Loon 用戶**請先檢查啟動日誌是否出現 `rewrite:false script:false` 或 `0 scripts. 0 rewrites.`——若是，請打開 Loon 全域的 **「腳本（Script）」** 與 **「重寫（Rewrite）」** 總開關（確認外掛已啟用）並重連 VPN 後再試；排除總開關問題後，若仍沒有紀錄，表示 Spotify 沒發請求（是 **Spotify App 快取**），請播一首從未聽過的外語歌，或清 Spotify 快取後重開。`clearCache` 的通知也會提醒這件事。
 
 ### 畫面即時檢視
 
