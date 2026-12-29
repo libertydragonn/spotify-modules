@@ -1,6 +1,6 @@
 #!name=Spotify Premium
 #!desc=必須開啟 MITM HTTPS 解密（並安裝信任 CA 憑證）才能使用；部分解鎖 Premium 並移除廣告，建議重新登入，音質無法設為超高
-#!icon=https://raw.githubusercontent.com/libertydragonn/spotify-modules/862aeb080afb6c4e8d499cef00841fa07c0e603f/icons/spotify.png
+#!icon=https://raw.githubusercontent.com/libertydragonn/spotify-modules/03fa3db183e061d256aacf439dc20276c8dc525a/icons/spotify.png
 #!homepage=https://github.com/libertydragonn/spotify-modules
 #!author=devchristian1337
 #!arguments=hide_podcast_recs:false
@@ -20,10 +20,10 @@ http-request ^https:\/\/(?:spclient\.wg|[\w-]+-spclient)\.spotify\.com(?::443)?\
 http-request ^https:\/\/(?:spclient\.wg|[\w-]+-spclient)\.spotify\.com(?::443)?\/(?:remote-config-resolver\/v\d+\/configuration|nebula\/v\d+\/configuration\/attributes)(?:\?[^#]*)?$ header-del if-none-match
 
 [Script]
-Spotify search ads = type=http-response, pattern=^https:\/\/(?:spclient\.wg|[\w-]+-spclient)\.spotify\.com(?::443)?\/browsita\/v.\/browse, script-path=https://raw.githubusercontent.com/libertydragonn/spotify-modules/862aeb080afb6c4e8d499cef00841fa07c0e603f/full/scripts/spot-NoSearchAd.js, requires-body=true, binary-body-mode=true, max-size=2097152, timeout=10
-Spotify home ads = type=http-response, pattern=^https:\/\/(?:spclient\.wg|[\w-]+-spclient)\.spotify\.com(?::443)?\/casita\/v.\/home\/, script-path=https://raw.githubusercontent.com/libertydragonn/spotify-modules/862aeb080afb6c4e8d499cef00841fa07c0e603f/full/scripts/spot-NoHomeAd.js, requires-body=true, binary-body-mode=true, max-size=2097152, timeout=10, argument=hide_podcast_recs={{{hide_podcast_recs}}}
-Spotify scroll ads = type=http-response, pattern=^https:\/\/(?:spclient\.wg|[\w-]+-spclient)\.spotify\.com(?::443)?\/scrollsita\/v.\/scroll\/spotify, script-path=https://raw.githubusercontent.com/libertydragonn/spotify-modules/862aeb080afb6c4e8d499cef00841fa07c0e603f/full/scripts/spot-NoScrollAd.js, requires-body=true, binary-body-mode=true, max-size=2097152, timeout=10
-Spotify protobuf (bootstrap, customize, config and attributes) = type=http-response, pattern=^https:\/\/(?:spclient\.wg|[\w-]+-spclient)\.spotify\.com(?::443)?\/(?:bootstrap\/v1\/bootstrap|user-customization-service\/v1\/customize|remote-config-resolver\/v\d+\/configuration|nebula\/v\d+\/configuration\/attributes)(?:\?[^#]*)?$, script-path=https://raw.githubusercontent.com/libertydragonn/spotify-modules/862aeb080afb6c4e8d499cef00841fa07c0e603f/full/scripts/spot-proto-ev3.js, requires-body=true, binary-body-mode=true, max-size=2097152, timeout=10
+Spotify search ads = type=http-response, pattern=^https:\/\/(?:spclient\.wg|[\w-]+-spclient)\.spotify\.com(?::443)?\/browsita\/v.\/browse, script-path=https://raw.githubusercontent.com/libertydragonn/spotify-modules/03fa3db183e061d256aacf439dc20276c8dc525a/full/scripts/spot-NoSearchAd.js, requires-body=true, binary-body-mode=true, max-size=2097152, timeout=10
+Spotify home ads = type=http-response, pattern=^https:\/\/(?:spclient\.wg|[\w-]+-spclient)\.spotify\.com(?::443)?\/casita\/v.\/home\/, script-path=https://raw.githubusercontent.com/libertydragonn/spotify-modules/03fa3db183e061d256aacf439dc20276c8dc525a/full/scripts/spot-NoHomeAd.js, requires-body=true, binary-body-mode=true, max-size=2097152, timeout=10, argument=hide_podcast_recs={{{hide_podcast_recs}}}
+Spotify scroll ads = type=http-response, pattern=^https:\/\/(?:spclient\.wg|[\w-]+-spclient)\.spotify\.com(?::443)?\/scrollsita\/v.\/scroll\/spotify, script-path=https://raw.githubusercontent.com/libertydragonn/spotify-modules/03fa3db183e061d256aacf439dc20276c8dc525a/full/scripts/spot-NoScrollAd.js, requires-body=true, binary-body-mode=true, max-size=2097152, timeout=10
+Spotify protobuf (bootstrap, customize, config and attributes) = type=http-response, pattern=^https:\/\/(?:spclient\.wg|[\w-]+-spclient)\.spotify\.com(?::443)?\/(?:bootstrap\/v1\/bootstrap|user-customization-service\/v1\/customize|remote-config-resolver\/v\d+\/configuration|nebula\/v\d+\/configuration\/attributes)(?:\?[^#]*)?$, script-path=https://raw.githubusercontent.com/libertydragonn/spotify-modules/03fa3db183e061d256aacf439dc20276c8dc525a/full/scripts/spot-proto-ev3.js, requires-body=true, binary-body-mode=true, max-size=2097152, timeout=10
 
 [MITM]
 hostname = %APPEND% spclient.wg.spotify.com, *-spclient.spotify.com

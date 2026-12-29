@@ -1,7 +1,7 @@
 name: 'Spotify 歌詞翻譯（純 Google 輕量版）'
 desc: '必須開啟 MITM HTTPS 解密（並安裝信任 CA 憑證）與可連線 Google 的代理節點才能使用；Spotify 最低系統需求為 iOS / iPadOS 16.1+（macOS 桌面版未實測）。免 API Key 純多端點 Google 翻譯輕量版（移除 AI 供應商邏輯，體積更小、適合舊機／3–4GB RAM 裝置），與完整版 lyrics 請擇一啟用。Stash 5.0+ 支援原生「參數」表單；舊版可自動回退讀取 $persistentStore。'
 category: 'Spotify'
-icon: 'https://raw.githubusercontent.com/libertydragonn/spotify-modules/862aeb080afb6c4e8d499cef00841fa07c0e603f/icons/spotify.png'
+icon: 'https://raw.githubusercontent.com/libertydragonn/spotify-modules/03fa3db183e061d256aacf439dc20276c8dc525a/icons/spotify.png'
 homepage: 'https://github.com/libertydragonn/spotify-modules'
 
 arguments-version: 1
@@ -74,5 +74,5 @@ http:
 
 script-providers:
   spotify_lyrics_translate_lite:
-    url: https://raw.githubusercontent.com/libertydragonn/spotify-modules/862aeb080afb6c4e8d499cef00841fa07c0e603f/lyrics/scripts/spotify-lyrics-lite.js
+    url: https://raw.githubusercontent.com/libertydragonn/spotify-modules/03fa3db183e061d256aacf439dc20276c8dc525a/lyrics/scripts/spotify-lyrics-lite.js
     interval: 86400
