@@ -10,10 +10,16 @@ const lyricsRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const srcDir = resolve(lyricsRoot, "src");
 const scriptsDir = resolve(lyricsRoot, "scripts");
 
-const core = await readFile(resolve(srcDir, "core.js"), "utf8");
-const ai = await readFile(resolve(srcDir, "ai.js"), "utf8");
-const entryFull = await readFile(resolve(srcDir, "entry-full.js"), "utf8");
-const entryLite = await readFile(resolve(srcDir, "entry-lite.js"), "utf8");
+// Normalize CRLF so the generated output and its Source SHA-256 are identical on Windows and
+// Linux/macOS checkouts (git core.autocrlf=true otherwise changes the hash and creates a diff).
+function normalizeEol(text) {
+  return text.replace(/\r\n/g, "\n");
+}
+
+const core = normalizeEol(await readFile(resolve(srcDir, "core.js"), "utf8"));
+const ai = normalizeEol(await readFile(resolve(srcDir, "ai.js"), "utf8"));
+const entryFull = normalizeEol(await readFile(resolve(srcDir, "entry-full.js"), "utf8"));
+const entryLite = normalizeEol(await readFile(resolve(srcDir, "entry-lite.js"), "utf8"));
 
 function sha256(text) {
   return createHash("sha256").update(text).digest("hex");

@@ -1,5 +1,6 @@
 // Pins every raw.githubusercontent.com URL inside the 15 manifest/BoxJs files to a single
-// 40-character Commit SHA after verifying that every referenced asset matches that commit byte-for-byte.
+// 40-character Commit SHA after verifying that every referenced asset matches that commit
+// (text assets compared LF-normalized so Windows core.autocrlf=true does not cause false stale warnings).
 // Run with: node tools/pin-release.mjs [40-char-sha]   (defaults to HEAD)
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -9,6 +10,11 @@ const root = process.cwd();
 const EXPECTED_REPO = "libertydragonn/spotify-modules";
 const SHA_RE = /^[0-9a-f]{40}$/;
 const RAW_URL_RE = /https:\/\/raw\.githubusercontent\.com\/([^/\s"'`,)>]+)\/([^/\s"'`,)>]+)\/([^/\s"'`,)>]+)\/([^\s"'`,)>]+)/g;
+
+function normalizeEol(buf) {
+  if (buf.includes(0)) return buf;
+  return Buffer.from(buf.toString("utf8").replace(/\r\n/g, "\n"), "utf8");
+}
 
 export const PINNED_MANIFESTS = [
   "full/spotify-vip.module",
@@ -88,7 +94,7 @@ function main() {
       console.error("Commit all script/icon changes first before running pin:release.");
       process.exit(1);
     }
-    if (Buffer.compare(diskBytes, gitBytes) !== 0) {
+    if (Buffer.compare(normalizeEol(diskBytes), normalizeEol(gitBytes)) !== 0) {
       console.error(`STALE PIN TARGET: ${assetPath} differs from commit ${targetSha}`);
       console.error("Commit all script/icon changes first before running pin:release.");
       process.exit(1);

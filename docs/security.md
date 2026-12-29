@@ -71,6 +71,8 @@ npm run check:links
 npm run check:release
 ```
 
+> **Windows 換行相容**：若 Windows 的 Git 設定 `core.autocrlf=true`，工作區原始碼會是 CRLF。建置工具（`build-lyrics.mjs`、`build-spotify.mjs`）會先把原始碼正規化為 LF 再計算 Source SHA-256 與輸出，因此產生的腳本與 Linux/macOS 相同；`pin-release.mjs`／`check-release.mjs` 也會把文字檔以 LF 正規化後再比對（二進位圖示仍逐位元組比對），不會再誤報 STALE PIN 或產生假的 generated diff。
+
 `.github/workflows/ci.yml` 以完整歷史（`fetch-depth: 0`）檢出，於每次 push 到 `main`／`stable`、`v*` tag 或發起 PR 時自動執行 `npm run build`、驗證 `full/scripts/spot-proto-ev3.js` 與 `lyrics/scripts/spotify-lyrics{,-lite}.js` 皆為最新產物（`git diff --exit-code`）、執行 `npm test`、`npm run check:links` 與 `npm run check:release`（核對單一 40 碼 Commit SHA、位元組一致性及文件措辭）。
 
 ## 授權與致謝

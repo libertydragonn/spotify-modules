@@ -224,7 +224,8 @@ const reconstructedBundle = {
 verifyRoundTrip("legacy", legacy, reconstructedBundle, reconstructedBundle.legacy);
 verifyRoundTrip("9.1.76", v9176, reconstructedBundle, reconstructedBundle.v9_1_76);
 
-let source = await readFile(srcPath, "utf8");
+// Normalize CRLF so Source SHA-256 and generated output are identical across Windows/Linux/macOS.
+let source = (await readFile(srcPath, "utf8")).replace(/\r\n/g, "\n");
 const sha = createHash("sha256").update(source).digest("hex");
 const markers = [
   ["/*@SNAPSHOT_COMMON_JSON@*/ \"\"", commonLit],

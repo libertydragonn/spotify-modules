@@ -45,6 +45,13 @@ const RAW_URL_RE = /https:\/\/raw\.githubusercontent\.com\/([^/\s"'`,)>]+)\/([^/
 const BAD_TAG_CLAIM_RE = /(?:\bgit\s+tag|\btag\b)[^。\n]*?(?:不可變|immutable)|(?:不可變|immutable)[^。\n]*?(?:\bgit\s+tag|\btag\b)/gi;
 const NEGATION_RE = /(?:並非|不是|不應|不可稱為|切勿|無法保證|not\s+immutable|never\s+immutable|can\s+be\s+moved)/i;
 
+// git blobs are LF; a Windows checkout with core.autocrlf=true has CRLF on disk. Treat text files
+// as LF-normalized when comparing, while still comparing binary assets byte-for-byte.
+function normalizeEol(buf) {
+  if (buf.includes(0)) return buf;
+  return Buffer.from(buf.toString("utf8").replace(/\r\n/g, "\n"), "utf8");
+}
+
 let checked = 0;
 let issues = 0;
 const seenShas = new Set();
@@ -114,7 +121,7 @@ if (seenShas.size > 1) {
         issues++;
         continue;
       }
-      if (Buffer.compare(diskBytes, gitBytes) !== 0) {
+      if (Buffer.compare(normalizeEol(diskBytes), normalizeEol(gitBytes)) !== 0) {
         console.error(`STALE PIN: ${assetPath} differs from pinned commit ${sha} (run npm run pin:release after committing)`);
         issues++;
       }
