@@ -19,8 +19,8 @@ http:
 
 script-providers:
   smile_spotify:
-    url: https://raw.githubusercontent.com/libertydragonn/spotify-modules/baedea61ad9020e71a94e2d8907eb1b23736a177/lite/scripts/spotify-proto.js
+    url: https://raw.githubusercontent.com/libertydragonn/spotify-modules/862aeb080afb6c4e8d499cef00841fa07c0e603f/lite/scripts/spotify-proto.js
     interval: 86400
   smile_spotify_json:
-    url: https://raw.githubusercontent.com/libertydragonn/spotify-modules/baedea61ad9020e71a94e2d8907eb1b23736a177/lite/scripts/spotify-json.js
+    url: https://raw.githubusercontent.com/libertydragonn/spotify-modules/862aeb080afb6c4e8d499cef00841fa07c0e603f/lite/scripts/spotify-json.js
     interval: 86400
