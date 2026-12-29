@@ -121,8 +121,8 @@
 - `ignored N leading/trailing blank AI entries` ＝ 模型在 JSON 陣列前後多包了空白項目，已保守移除；只有前後空白項目會被忽略，中間多出的真實文字仍會判定行數不符，避免譯文錯位。
 - `finishReason:length (no usable text)`、`finishReason:content_filter`、`AI refusal: ...`、`empty <provider> content (reasoning only)` ＝ 模型輸出被截斷、被內容過濾、拒答或只輸出思考內容；屬於輸出品質問題，**不會冷卻供應商**，會直接往下一層。
 - `ignoring AI cooldowns from previous script/config (legacy -> 版本)` 或 `(config changed)` ＝ **舊版 script 或舊設定留下的冷卻已自動失效**，本次會重新嘗試供應商；更新模組或更改供應商／模型／`strictModel` 後不需要再手動清冷卻。
-- 每行摘要最後的 `ver=2026-12-28.1` ＝ **目前實際執行的 script 版本**；若日誌沒有 `ver=` 或版本較舊，代表 Loon 還在使用舊快取，請重啟 Loon 或等 script 更新後再試。
-- `HTTP 400: 'models' array must have 3 items or fewer.` ＝ OpenRouter 的 `models` 備援陣列最多 3 個模型；`2026-12-27.6` 起免費鏈已縮為 3 個（主模型在內），若仍看到此錯誤代表 script 尚未更新到 `2026-12-27.6` 以上（目前版本為 `2026-12-28.1`）。
+- 每行摘要最後的 `ver=2026-12-29.1` ＝ **目前實際執行的 script 版本**；若日誌沒有 `ver=` 或版本較舊，代表 Loon 還在使用舊快取，請重啟 Loon 或等 script 更新後再試。
+- `HTTP 400: 'models' array must have 3 items or fewer.` ＝ OpenRouter 的 `models` 備援陣列最多 3 個模型；`2026-12-27.6` 起免費鏈已縮為 3 個（主模型在內），若仍看到此錯誤代表 script 尚未更新到 `2026-12-27.6` 以上（目前版本為 `2026-12-29.1`）。
 - `resetAi one-shot cleared AI cooldown state and latency history` ＝ **`resetAi` 已觸發**，AI 冷卻狀態與延遲歷史已清除，本次請求會重新嘗試所選模型。
 - `clearCache one-shot cleared N cached translation(s)` ＝ **`clearCache` 已觸發**，本次請求前已清空 N 筆腳本翻譯快取並重新翻譯（`N=0` 表示原本沒有快取）。
 - `strictModel=on and AI failed; keeping original lyrics ...` ＝ **`strictModel=true` 已生效且指定模型失敗**，這次直接保留原文、沒有退回其他供應商或 Google 翻譯。
@@ -147,7 +147,7 @@
 ### Vercel DeepSeek 用一陣子後一直失敗／顯示 request timeout？
 
 - 舊版 Vercel DeepSeek 單次上限只有 **7 秒**；較長的歌詞（60–80 行）經常需要更久，一旦逾時就會被記成 `cooldown (last error: request timeout)` 並冷卻 5 分鐘，期間每首歌都直接跳過 Vercel，所以看起來像「用了一會就不能用」。
-- `2026-12-27.7` 起 Vercel DeepSeek 上限提高到 **15 秒**（`aiOrder` 指定 Vercel 優先時另有 Grok 保留時間，見 [逾時預算](lyrics-providers.md#逾時預算與冷卻)）。更新 script 後，舊版留下的冷卻會因版本變更自動失效，不用手動 `resetAi`；`ver=` 應顯示 `2026-12-28.1`。
+- `2026-12-27.7` 起 Vercel DeepSeek 上限提高到 **15 秒**（`aiOrder` 指定 Vercel 優先時另有 Grok 保留時間，見 [逾時預算](lyrics-providers.md#逾時預算與冷卻)）。更新 script 後，舊版留下的冷卻會因版本變更自動失效，不用手動 `resetAi`；`ver=` 應顯示 `2026-12-29.1`。
 - 想在 `strictModel=true` 下讓 Vercel 失敗時自動改發 Grok：設定
   - `aiOrder=vercel,grok`
   - `vercelKey`、`vercelModel=deepseek/deepseek-v4.1-flash-1214`

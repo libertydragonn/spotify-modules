@@ -1,6 +1,6 @@
 /**
  * Auto-generated from lyrics/src/{core,entry-lite}.js by node lyrics/tools/build-lyrics.mjs
- * (unminified JS for auditability). Do not edit directly. Source SHA-256: 8ad4355ed6163eb65eb582aba0678af7e64b3258f58a2e3ef014efe5edbabe01
+ * (unminified JS for auditability). Do not edit directly. Source SHA-256: bd7696ddd653fcbdab5f75a2c3622b7a2231800400d754cfd7a9577496fce85b
  *
  * Spotify Lyrics Translation Lite — Google Translate only (zero-dependency, unminified).
  * Lightweight variant of spotify-lyrics.js for older devices (3GB/4GB RAM) or users who do not need
@@ -24,8 +24,13 @@ const DEFAULT_MODE = "bilingual";
 const DEFAULT_SHOW_MODEL = false;
 const DEFAULT_CACHE = true;
 const LANG_RE = /^[a-z]{2,3}(?:-[A-Za-z]{2,4}){0,2}$/;
-const MAX_TOTAL_MS = 3200;
-const MAX_REQ_MS = 1800;
+// Google Translate budget (shared by lyrics-lite and full lyrics when no AI provider is active).
+// Raised from 3.2s/1.8s: on slow proxy paths (e.g. XHTTP+mux) and older iPads a cold Google request
+// could exceed 1.8s or the total 3.2s, causing occasional pass-through. 7s/3.5s still leaves margin
+// under the lyrics-lite module timeout of 10s (and full lyrics timeout 18s), while the 450ms hedge
+// keeps the healthy path fast and cache hits unaffected.
+const MAX_TOTAL_MS = 7000;
+const MAX_REQ_MS = 3500;
 const HEDGE_DELAY_MS = 450;
 const MIN_REMAINING_MS = 250;
 const MAX_PARALLEL_BATCHES = 4;
@@ -34,7 +39,7 @@ const PROVIDER_COOLDOWN_MS = 5 * 60 * 1000;
 // Bump SCRIPT_VERSION on every behavior change: stored AI cooldowns from an older script (or from a
 // different provider/model configuration) are ignored automatically, so updating the module never
 // leaves the user stuck on a stale cooldown unless they explicitly want to keep it.
-const SCRIPT_VERSION = "2026-12-28.1";
+const SCRIPT_VERSION = "2026-12-29.1";
 const CACHE_STORE_KEY = "spotify_lyrics_cache_v1";
 const CLEAR_CACHE_STORE_KEY = "spotify_lyrics_clear_cache";
 const CLEAR_CACHE_STATE_KEY = "spotify_lyrics_clear_cache_state_v1";

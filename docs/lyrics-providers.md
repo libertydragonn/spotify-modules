@@ -97,7 +97,7 @@
 
 ## 逾時預算與冷卻
 
-- **純 Google 模式**：硬超時預算 `3.2s`。
+- **純 Google 模式（`lyrics-lite` 或完整版未啟用任何 AI 供應商）**：硬超時預算 `7s`；單次 Google 請求上限 `3.5s`（`lyrics-lite` 模組 `timeout=10s`、完整版 `timeout=18s`，仍低於 Spotify 約 20s 等待；450ms 冷啟動對沖與快取命中速度不變）。
 - **啟用 AI**：模組 `timeout=18s`（嚴格低於 Spotify iOS 的 `20s` 硬斷線門檻）。
 - **自動模式**（未指定任何 `*Model`，可能退回 Google）：總預算 `14.5s`，保留 `2s` 給 Google 翻譯，AI 截止 `12.5s`。
 - **指定任何 `*Model` 或 `strictModel=true`**（不退回 Google）：總預算為 `17s`；因不退回 Google，不再保留 2s 給 Google，**AI 截止為 `17s`**（模組 `timeout=18s`、Spotify 硬限制 `20s`）。

@@ -366,7 +366,7 @@ function runScript({
     }
     harnessTimer = setTimeout(() => {
       if (!settled) reject(new Error("$done() was not called"));
-    }, 7000);
+    }, 12000);
   });
 }
 
@@ -1571,16 +1571,16 @@ async function runTests() {
     }
   });
 
-  await test("sets timeout units for Shadowrocket vs Loon and passes through within 3.2s hard budget when Google stalls", async () => {
+  await test("sets timeout units for Shadowrocket vs Loon and passes through within 7s hard budget when Google stalls", async () => {
     const input = makeColorLyrics({ language: "en", lines: [makeLine(0, "Slow")] });
 
     const sr = await runScript({ body: input, loon: false });
     assert.strictEqual(typeof sr.requests[0].timeout, "number");
-    assert.ok(sr.requests[0].timeout >= 1 && sr.requests[0].timeout <= 2, "expected seconds timeout <= 2, got " + sr.requests[0].timeout);
+    assert.ok(sr.requests[0].timeout >= 3 && sr.requests[0].timeout <= 4, "expected seconds timeout <= 4, got " + sr.requests[0].timeout);
 
     const ln = await runScript({ body: input, loon: true });
     assert.strictEqual(typeof ln.requests[0].timeout, "number");
-    assert.ok(ln.requests[0].timeout >= 250 && ln.requests[0].timeout <= 1800, "expected ms timeout <= 1800, got " + ln.requests[0].timeout);
+    assert.ok(ln.requests[0].timeout >= 250 && ln.requests[0].timeout <= 3500, "expected ms timeout <= 3500, got " + ln.requests[0].timeout);
 
     const started = Date.now();
     const stalled = await runScript({
@@ -1589,7 +1589,7 @@ async function runTests() {
     });
     const elapsed = Date.now() - started;
     assert.deepStrictEqual({ ...stalled.result }, {});
-    assert.ok(elapsed >= 2700 && elapsed <= 4200, "expected ~3.2s budget exit, got " + elapsed + "ms");
+    assert.ok(elapsed >= 6300 && elapsed <= 8200, "expected ~7s budget exit, got " + elapsed + "ms");
     const errLog = stalled.logs.find((l) => /all providers failed/.test(l)) || "";
     assert.ok(errLog.includes("request timeout"), errLog);
     assert.ok(errLog.includes("budget exceeded"), errLog);
@@ -4416,13 +4416,13 @@ async function runTests() {
     });
     assert.deepStrictEqual(rOnlyCF.requests.map((r) => r.provider), ["cloudflare"]);
 
-    // Disable all 4 -> goes straight to Google Translate with 3.2s pure-MT budget
+    // Disable all 4 -> goes straight to Google Translate with 7s pure-MT budget
     const rAllOff = await runScript({
       store: {},
       body: song,
       argument: allKeysQuery + "&useGemini=false&useVercel=false&useOpenrouter=false&useCloudflare=false",
       translateHandler: (req, q) => {
-        assert.ok(req.timeout <= 1800, "expected pure-MT timeout <= 1800, got " + req.timeout);
+        assert.ok(req.timeout <= 3500, "expected pure-MT timeout <= 3500, got " + req.timeout);
         return { status: 200, body: defaultGoogleBody(req.provider, q, () => "純Google") };
       },
     });
