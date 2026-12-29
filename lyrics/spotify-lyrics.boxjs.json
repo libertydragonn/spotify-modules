@@ -200,7 +200,7 @@
           "name": "Vercel 指定模型",
           "val": "",
           "type": "text",
-          "placeholder": "留空用預設鏈",
+          "placeholder": "留空用 deepseek/deepseek-v4.1-flash-1214",
           "desc": "填寫後只使用該模型，避免高價模型如 openai/gpt-4o"
         },
         {

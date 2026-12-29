@@ -42,12 +42,7 @@ const AI_MAX_CHARS = 6000;
 const DEFAULT_GEMINI_MODELS = ["gemini-helium", "gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
 const DEFAULT_DEEPSEEK_MODELS = ["deepseek-flash"];
 const DEFAULT_GROK_MODELS = ["grok-4.3"];
-const DEFAULT_VERCEL_MODELS = [
-  "deepseek/deepseek-v4.1-flash-1214",
-  "google/gemini-2.5-flash-lite",
-  "openai/gpt-5-nano",
-  "openai/gpt-4.1-nano",
-];
+const DEFAULT_VERCEL_MODELS = ["deepseek/deepseek-v4.1-flash-1214"];
 const DEFAULT_OPENROUTER_MODEL = "google/gemma-4-26b-a4b-it:free";
 // Free OpenRouter chain (all :free, so no paid model can ever be billed). OpenRouter tries the primary
 // model first and then these in order on upstream 429/5xx/refusal. Its "models" array accepts at most
@@ -239,7 +234,9 @@ function collectAiConfigWarnings(aiConfig) {
     EXPENSIVE_VERCEL_MODEL_RE.test(aiConfig.vercelModel)
   ) {
     warnings.push(
-      "vercelModel " + aiConfig.vercelModel + " is high-cost (leave blank/none for affordable Free-Tier defaults)",
+      "vercelModel " +
+        aiConfig.vercelModel +
+        " is high-cost (leave blank/none for affordable default deepseek/deepseek-v4.1-flash-1214)",
     );
   }
   if (!aiConfig || aiConfig.useCloudflare !== false) {
@@ -271,7 +268,7 @@ function collectAiConfigWarnings(aiConfig) {
 function resolveProviderModels(explicitModel, defaults, strictModel, orderSelected) {
   if (explicitModel) return [explicitModel];
   // A provider explicitly named in aiOrder may use its default model chain even under strictModel,
-  // so aiOrder=vercel,grok works as "Vercel (default DeepSeek chain) then Grok" without extra *Model fields.
+  // so aiOrder=vercel,grok works as "Vercel (default DeepSeek) then Grok" without extra *Model fields.
   if (strictModel && !orderSelected) return [];
   return defaults.slice();
 }

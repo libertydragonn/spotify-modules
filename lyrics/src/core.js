@@ -21,7 +21,7 @@ const PROVIDER_COOLDOWN_MS = 5 * 60 * 1000;
 // Bump SCRIPT_VERSION on every behavior change: stored AI cooldowns from an older script (or from a
 // different provider/model configuration) are ignored automatically, so updating the module never
 // leaves the user stuck on a stale cooldown unless they explicitly want to keep it.
-const SCRIPT_VERSION = "2026-12-29.1";
+const SCRIPT_VERSION = "2026-12-29.2";
 const CACHE_STORE_KEY = "spotify_lyrics_cache_v1";
 const CLEAR_CACHE_STORE_KEY = "spotify_lyrics_clear_cache";
 const CLEAR_CACHE_STATE_KEY = "spotify_lyrics_clear_cache_state_v1";

@@ -52,7 +52,7 @@
 | 1 | **Google Gemini**：`gemini-helium` → `gemini-4-hydrogen` → `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite` | 免費層合計每日約 1,040 次（免綁卡） | [Gemini 詳細](lyrics-providers.md#google-gemini) |
 | 2 | **官方 DeepSeek**：`deepseek-flash`（DeepSeek-V4.1-Flash-1214） | 付費餘額制（官方直連） | [DeepSeek 詳細](lyrics-providers.md#官方-deepseek) |
 | 3 | **官方 Grok**：`grok-4.3` | 所有付費 Grok 會員含 API，用量計入每週 included usage | [Grok 詳細](lyrics-providers.md#官方-grok) |
-| 4 | **Vercel AI Gateway**：`deepseek/deepseek-v4.1-flash-1214` → `google/gemini-2.5-flash-lite` → `openai/gpt-5-nano` → `openai/gpt-4.1-nano` | 每月 \$5 免費額度（需綁付款方式驗證） | [Vercel 詳細](lyrics-providers.md#vercel-ai-gateway) |
+| 4 | **Vercel AI Gateway**：`deepseek/deepseek-v4.1-flash-1214` | 每月 \$5 免費額度（需綁付款方式驗證） | [Vercel 詳細](lyrics-providers.md#vercel-ai-gateway) |
 | 5 | **OpenRouter 免費鏈**：`google/gemma-4-26b-a4b-it:free` → `nvidia/nemotron-3.5-lightning:free` → `google/gemma-4-31b-it:free` | 免費：每分鐘 20 次、每日 50 次；儲值 \$10 後每日 1,000 次 | [OpenRouter 詳細](lyrics-providers.md#openrouter-免費模型) |
 | 6 | **Cloudflare Workers AI**：`@cf/meta/llama-3.3-70b-instruct-fp8-fast` | 免費層每日 10,000 Neurons | [Cloudflare 詳細](lyrics-providers.md#cloudflare-workers-ai) |
 | 7 | **免費 Google 翻譯**（保底） | 免費 | [Google 翻譯詳細](lyrics-providers.md#免費-google-翻譯保底) |
@@ -70,7 +70,7 @@
 - `aiOrder` 可填逗號分隔的供應商清單：`gemini`、`deepseek`、`grok`、`vercel`、`openrouter`、`cloudflare`（別名 `google`／`xai`／`or`／`cf`）。
 - 一旦設定，**只有列出的供應商會被呼叫**，並依你指定的順序嘗試；未列出的供應商即使有 Key、`use*=true` 也不會被呼叫。留空／`none` 使用預設順序。
 - 例如 `aiOrder=vercel,grok` → 先 Vercel；Vercel 失敗（限流、額度、403、逾時等）才試 Grok。`aiOrder=vercel,grok,cloudflare` → 依序嘗試三家。
-- 與 `strictModel=true` 搭配：`aiOrder` 列出的供應商視為你明確選用，**即使沒有填該供應商的 `*Model`，也會使用其預設模型鏈**（`grok` → `grok-4.3`；`vercel` → DeepSeek 預設鏈；`gemini` → 4 個預設 Gemini；`deepseek` → `deepseek-flash`）。若想要每家只試一顆指定模型，仍可填 `vercelModel=deepseek/deepseek-v4.1-flash-1214`、`grokModel=grok-4.3`（或 `grok-4.7`）。
+- 與 `strictModel=true` 搭配：`aiOrder` 列出的供應商視為你明確選用，**即使沒有填該供應商的 `*Model`，也會使用其預設模型**（`grok` → `grok-4.3`；`vercel` → `deepseek/deepseek-v4.1-flash-1214`；`gemini` → 4 個預設 Gemini；`deepseek` → `deepseek-flash`）。若想要每家只試一顆指定模型，仍可填 `vercelModel=deepseek/deepseek-v4.1-flash-1214`、`grokModel=grok-4.3`（或 `grok-4.7`）。
 - 未知名稱會在日誌顯示 `config warning: aiOrder has unknown provider(s): ...` 並忽略；其餘有效名稱仍生效。`aiOrder` 只影響 `lyrics`，與 `full`／`lite` 無關。
 
 ## 只使用指定模型與 strictModel
@@ -81,7 +81,7 @@
 
 例如：
 
-- `vercelModel=deepseek/deepseek-v4.1-flash-1214` → Vercel 只會用 DeepSeek，不會再試 `google/gemini-2.5-flash-lite`／`openai/gpt-5-nano`／`openai/gpt-4.1-nano`。
+- `vercelModel=deepseek/deepseek-v4.1-flash-1214` → 鎖定 Vercel DeepSeek 並停用 Google 翻譯備援（若改填其他 `vercelModel`，也只會呼叫該模型）。
 - `geminiModel=gemini-helium` → Gemini 只會用 helium，不會再試 4-hydrogen／3.5-flash-lite／3.1-flash-lite。
 - 若該模型失敗，**其他已啟用的供應商仍可能被嘗試**（除非設 `use*=false` 或 `strictModel=true`）；全部失敗時直接保留原文歌詞 pass-through，並跳出「AI 翻譯失敗，已保留原文」通知顯示錯誤原因。
 
@@ -98,7 +98,7 @@
 
 | 需求 | 設定 |
 | :--- | :--- |
-| 只用 Vercel DeepSeek，不降級到 Vercel 其他模型或 Google | `vercelModel=deepseek/deepseek-v4.1-flash-1214`；想連其他供應商都不要再加 `strictModel=true` |
+| 只用 Vercel DeepSeek，不退回 Google 翻譯 | `vercelModel=deepseek/deepseek-v4.1-flash-1214`；想連其他供應商都不要再加 `strictModel=true` |
 | 只用 Gemini helium | `geminiModel=gemini-helium`（再加 `strictModel=true` 即完全只允許它） |
 | 只用 Cloudflare | 填 `cfAccountId`／`cfToken`，其他 `use*=false`；`cfModel` 可留空用預設模型，即使 `grokModel` 還留著舊值，`strictModel=true` 仍會允許 Cloudflare |
 | 只用免費 Grok | 填 `grokKey`、`grokModel=grok-4.3`、`useCloudflare=false`／`useOpenrouter=false`（或留空其 Key），配合 `strictModel=true` |

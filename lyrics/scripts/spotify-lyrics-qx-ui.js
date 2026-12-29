@@ -86,11 +86,11 @@ const PROVIDERS = [
   },
   {
     title: "Vercel AI Gateway",
-    hint: "Free-Tier 品質優先鏈：deepseek-v4.1-flash-1214 → gemini-2.5-flash-lite → gpt-5-nano → gpt-4.1-nano",
+    hint: "Free-Tier 每月含 $5 額度；預設 deepseek/deepseek-v4.1-flash-1214（單次上限 15s）",
     toggle: "useVercel",
     toggleKey: "spotify_lyrics_use_vercel",
     secrets: [{ field: "vercelKey", key: "spotify_lyrics_vercel_key", label: "Vercel API Key" }],
-    model: { field: "vercelModel", key: "spotify_lyrics_vercel_model", placeholder: "留空用預設鏈（勿填 gpt-4o）" },
+    model: { field: "vercelModel", key: "spotify_lyrics_vercel_model", placeholder: "留空用 deepseek/deepseek-v4.1-flash-1214（勿填 gpt-4o）" },
   },
   {
     title: "OpenRouter",

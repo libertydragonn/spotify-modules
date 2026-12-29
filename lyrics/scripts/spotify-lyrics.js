@@ -1,6 +1,6 @@
 /**
  * Auto-generated from lyrics/src/{core,ai,entry-full}.js by node lyrics/tools/build-lyrics.mjs
- * (unminified JS for auditability). Do not edit directly. Source SHA-256: 26b5ee05a249cab70071e6a8e3a4e65a98dab91a39b9fc3e72797dc432ce9129
+ * (unminified JS for auditability). Do not edit directly. Source SHA-256: f0b0bda40185b11c077f319b16e99372660cc1fb358cfbbeaa8e2110e9a0f28d
  *
  * Spotify Lyrics Translation via optional AI LLMs + Google Translate fallback (zero-dependency).
  * Replaces Baidu Translate and removes bundled protobuf-ts / md5 / Env libraries.
@@ -50,7 +50,7 @@ const PROVIDER_COOLDOWN_MS = 5 * 60 * 1000;
 // Bump SCRIPT_VERSION on every behavior change: stored AI cooldowns from an older script (or from a
 // different provider/model configuration) are ignored automatically, so updating the module never
 // leaves the user stuck on a stale cooldown unless they explicitly want to keep it.
-const SCRIPT_VERSION = "2026-12-29.1";
+const SCRIPT_VERSION = "2026-12-29.2";
 const CACHE_STORE_KEY = "spotify_lyrics_cache_v1";
 const CLEAR_CACHE_STORE_KEY = "spotify_lyrics_clear_cache";
 const CLEAR_CACHE_STATE_KEY = "spotify_lyrics_clear_cache_state_v1";
@@ -1669,12 +1669,7 @@ const AI_MAX_CHARS = 6000;
 const DEFAULT_GEMINI_MODELS = ["gemini-helium", "gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
 const DEFAULT_DEEPSEEK_MODELS = ["deepseek-flash"];
 const DEFAULT_GROK_MODELS = ["grok-4.3"];
-const DEFAULT_VERCEL_MODELS = [
-  "deepseek/deepseek-v4.1-flash-1214",
-  "google/gemini-2.5-flash-lite",
-  "openai/gpt-5-nano",
-  "openai/gpt-4.1-nano",
-];
+const DEFAULT_VERCEL_MODELS = ["deepseek/deepseek-v4.1-flash-1214"];
 const DEFAULT_OPENROUTER_MODEL = "google/gemma-4-26b-a4b-it:free";
 // Free OpenRouter chain (all :free, so no paid model can ever be billed). OpenRouter tries the primary
 // model first and then these in order on upstream 429/5xx/refusal. Its "models" array accepts at most
@@ -1866,7 +1861,9 @@ function collectAiConfigWarnings(aiConfig) {
     EXPENSIVE_VERCEL_MODEL_RE.test(aiConfig.vercelModel)
   ) {
     warnings.push(
-      "vercelModel " + aiConfig.vercelModel + " is high-cost (leave blank/none for affordable Free-Tier defaults)",
+      "vercelModel " +
+        aiConfig.vercelModel +
+        " is high-cost (leave blank/none for affordable default deepseek/deepseek-v4.1-flash-1214)",
     );
   }
   if (!aiConfig || aiConfig.useCloudflare !== false) {
@@ -1898,7 +1895,7 @@ function collectAiConfigWarnings(aiConfig) {
 function resolveProviderModels(explicitModel, defaults, strictModel, orderSelected) {
   if (explicitModel) return [explicitModel];
   // A provider explicitly named in aiOrder may use its default model chain even under strictModel,
-  // so aiOrder=vercel,grok works as "Vercel (default DeepSeek chain) then Grok" without extra *Model fields.
+  // so aiOrder=vercel,grok works as "Vercel (default DeepSeek) then Grok" without extra *Model fields.
   if (strictModel && !orderSelected) return [];
   return defaults.slice();
 }

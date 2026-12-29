@@ -22,9 +22,9 @@
 - 在 `geminiKey`、`deepseekKey`、`grokKey`、`vercelKey`、`openrouterKey`、`cfAccountId`、`cfToken` 欄位，將預設的 `none` **直接取代為純金鑰**（**不要**加 `{{{ }}}`、不要加引號、不要有前後空白；不用的欄位保持 `none` 或留空）。
 - 模型欄位 `geminiModel`、`deepseekModel`、`grokModel`、`vercelModel`、`openrouterModel`、`cfModel`：填了就會「只使用該模型」，留空／`none` 才走自動備援鏈（OpenRouter 例外：留空或填 `google/gemma-4-26b-a4b-it:free` 會走免費接替鏈）。
 - `strictModel` 預設 `false`；設 `true` 且至少填一個模型欄位時，只允許指定模型（詳見 [歌詞翻譯總覽](lyrics.md#只使用指定模型與-strictmodel)）。
-- `aiOrder`（選填）：自訂 AI 供應商順序並**只使用列出的供應商**，逗號分隔，例如 `aiOrder=vercel,grok` 表示先 Vercel，失敗才試 Grok。可用 `gemini`、`deepseek`、`grok`、`vercel`、`openrouter`、`cloudflare`（別名 `google`／`xai`／`or`／`cf`）。與 `strictModel=true` 搭配時，列出的供應商即使沒填 `*Model` 也會使用其預設模型（`grok` → `grok-4.3`、`vercel` → DeepSeek 預設鏈）。詳見 [自訂順序](lyrics.md#自訂順序只使用列出的供應商aiorder)。
+- `aiOrder`（選填）：自訂 AI 供應商順序並**只使用列出的供應商**，逗號分隔，例如 `aiOrder=vercel,grok` 表示先 Vercel，失敗才試 Grok。可用 `gemini`、`deepseek`、`grok`、`vercel`、`openrouter`、`cloudflare`（別名 `google`／`xai`／`or`／`cf`）。與 `strictModel=true` 搭配時，列出的供應商即使沒填 `*Model` 也會使用其預設模型（`grok` → `grok-4.3`、`vercel` → `deepseek/deepseek-v4.1-flash-1214`）。詳見 [自訂順序](lyrics.md#自訂順序只使用列出的供應商aiorder)。
 - 保持 `[Script]` 裡原本的 `{{{...}}}` 原樣不動，軟體執行時會自動代入（儲存於本地 `.meta`）。因 `.module` 僅支援文字參數列（無原生開關元件），想暫停某供應商時，只需把對應的 `useGemini` / `useDeepseek` / `useGrok` / `useVercel` / `useOpenrouter` / `useCloudflare` 改為 `false`，即可保留原本金鑰。
-- `showModel=true`（預設）會於每首歌**第一句譯文尾端**即時加上模型標籤，例如 `〔Gemini Helium〕`、`〔Gemini 4 Hydrogen〕`、`〔Gemini 3.5 Flash-Lite〕`、`〔Gemini 3.1 Flash-Lite〕`、`〔DeepSeek V4.1 Flash〕`、`〔Grok 4.3〕`、`〔Vercel DeepSeek V4.1 Flash〕`、`〔Vercel Gemini 2.5 Lite〕`、`〔Vercel GPT-5 Nano〕`、`〔Vercel GPT-4.1 Nano〕`、`〔OpenRouter Gemma 4 26B〕`／`〔OpenRouter Nemotron Lightning〕`／`〔OpenRouter Gemma 4 31B〕`、`〔Cloudflare Llama 3.3〕`、`〔Google 翻譯〕`；命中快取會多顯示 `·快取`。想隱藏可設為 `false`。
+- `showModel=true`（預設）會於每首歌**第一句譯文尾端**即時加上模型標籤，例如 `〔Gemini Helium〕`、`〔Gemini 4 Hydrogen〕`、`〔Gemini 3.5 Flash-Lite〕`、`〔Gemini 3.1 Flash-Lite〕`、`〔DeepSeek V4.1 Flash〕`、`〔Grok 4.3〕`、`〔Vercel DeepSeek V4.1 Flash〕`（若手動設定其他 `vercelModel`，則顯示對應模型標籤）、`〔OpenRouter Gemma 4 26B〕`／`〔OpenRouter Nemotron Lightning〕`／`〔OpenRouter Gemma 4 31B〕`、`〔Cloudflare Llama 3.3〕`、`〔Google 翻譯〕`；命中快取會多顯示 `·快取`。想隱藏可設為 `false`。
 - `cache=true`（預設）會在本機保留 7 天翻譯快取；改為 `false` 會完全不讀寫腳本翻譯快取（AI 與 Google 皆不使用），並在下次觸發時**自動清空 `spotify_lyrics_cache_v1`**（註：已在 Spotify 畫面開過的歌仍需到 Spotify `設定 → 儲存空間 → 清除快取` 才會重抓）。只想清一次而保留快取，請用下方 [clearCache](#clearcache一鍵清除已翻譯歌詞快取)。
 - 更新模組或修改參數後，請在模組上點**`更新`**，並重新點選目前設定的**`使用配置`**（或重開 VPN 隧道）確保最新 MITM 主機與參數生效。
 
@@ -121,8 +121,8 @@
 - `ignored N leading/trailing blank AI entries` ＝ 模型在 JSON 陣列前後多包了空白項目，已保守移除；只有前後空白項目會被忽略，中間多出的真實文字仍會判定行數不符，避免譯文錯位。
 - `finishReason:length (no usable text)`、`finishReason:content_filter`、`AI refusal: ...`、`empty <provider> content (reasoning only)` ＝ 模型輸出被截斷、被內容過濾、拒答或只輸出思考內容；屬於輸出品質問題，**不會冷卻供應商**，會直接往下一層。
 - `ignoring AI cooldowns from previous script/config (legacy -> 版本)` 或 `(config changed)` ＝ **舊版 script 或舊設定留下的冷卻已自動失效**，本次會重新嘗試供應商；更新模組或更改供應商／模型／`strictModel` 後不需要再手動清冷卻。
-- 每行摘要最後的 `ver=2026-12-29.1` ＝ **目前實際執行的 script 版本**；若日誌沒有 `ver=` 或版本較舊，代表 Loon 還在使用舊快取，請重啟 Loon 或等 script 更新後再試。
-- `HTTP 400: 'models' array must have 3 items or fewer.` ＝ OpenRouter 的 `models` 備援陣列最多 3 個模型；`2026-12-27.6` 起免費鏈已縮為 3 個（主模型在內），若仍看到此錯誤代表 script 尚未更新到 `2026-12-27.6` 以上（目前版本為 `2026-12-29.1`）。
+- 每行摘要最後的 `ver=2026-12-29.2` ＝ **目前實際執行的 script 版本**；若日誌沒有 `ver=` 或版本較舊，代表 Loon 還在使用舊快取，請重啟 Loon 或等 script 更新後再試。
+- `HTTP 400: 'models' array must have 3 items or fewer.` ＝ OpenRouter 的 `models` 備援陣列最多 3 個模型；`2026-12-27.6` 起免費鏈已縮為 3 個（主模型在內），若仍看到此錯誤代表 script 尚未更新到 `2026-12-27.6` 以上（目前版本為 `2026-12-29.2`）。
 - `resetAi one-shot cleared AI cooldown state and latency history` ＝ **`resetAi` 已觸發**，AI 冷卻狀態與延遲歷史已清除，本次請求會重新嘗試所選模型。
 - `clearCache one-shot cleared N cached translation(s)` ＝ **`clearCache` 已觸發**，本次請求前已清空 N 筆腳本翻譯快取並重新翻譯（`N=0` 表示原本沒有快取）。
 - `strictModel=on and AI failed; keeping original lyrics ...` ＝ **`strictModel=true` 已生效且指定模型失敗**，這次直接保留原文、沒有退回其他供應商或 Google 翻譯。
@@ -147,7 +147,7 @@
 ### Vercel DeepSeek 用一陣子後一直失敗／顯示 request timeout？
 
 - 舊版 Vercel DeepSeek 單次上限只有 **7 秒**；較長的歌詞（60–80 行）經常需要更久，一旦逾時就會被記成 `cooldown (last error: request timeout)` 並冷卻 5 分鐘，期間每首歌都直接跳過 Vercel，所以看起來像「用了一會就不能用」。
-- `2026-12-27.7` 起 Vercel DeepSeek 上限提高到 **15 秒**（`aiOrder` 指定 Vercel 優先時另有 Grok 保留時間，見 [逾時預算](lyrics-providers.md#逾時預算與冷卻)）。更新 script 後，舊版留下的冷卻會因版本變更自動失效，不用手動 `resetAi`；`ver=` 應顯示 `2026-12-29.1`。
+- `2026-12-27.7` 起 Vercel DeepSeek 上限提高到 **15 秒**（`aiOrder` 指定 Vercel 優先時另有 Grok 保留時間，見 [逾時預算](lyrics-providers.md#逾時預算與冷卻)）。更新 script 後，舊版留下的冷卻會因版本變更自動失效，不用手動 `resetAi`；`ver=` 應顯示 `2026-12-29.2`。
 - 想在 `strictModel=true` 下讓 Vercel 失敗時自動改發 Grok：設定
   - `aiOrder=vercel,grok`
   - `vercelKey`、`vercelModel=deepseek/deepseek-v4.1-flash-1214`

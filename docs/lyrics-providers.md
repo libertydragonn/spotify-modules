@@ -49,19 +49,15 @@
 
 ## Vercel AI Gateway
 
-- **設定欄位**：`useVercel` + `vercelKey`；選填 `vercelModel`。`vercelModel` 留空或 `none` 時使用自動降級鏈。
+- **設定欄位**：`useVercel` + `vercelKey`；選填 `vercelModel`。
 - **請求端點**：`https://ai-gateway.vercel.sh/v1/chat/completions`。
-- **預設自動鏈**（品質優先、仍平價且支援 Free-Tier 額度）：
-1. **`deepseek/deepseek-v4.1-flash-1214`**（\$0.25 / \$1.00 per 1M，`reasoning_effort: "none"`；2026-12 新世代，官方模型卡標示 552B MoE／8B・16B 啟動參數／1M 上下文，屬大型模型而非 Lite 等級，中文語境與歌詞意譯預期優於舊預設 Gemini 2.5 Flash-Lite；單次上限 `15s`，指定模型／`strictModel` 單獨使用時可吃滿，自動模式受 12.5s 截止限制）。
-  2. **`google/gemini-2.5-flash-lite`**（\$0.10 / \$0.40 per 1M，`reasoning_effort: "none"`，單次上限 `5s`）。
-  3. **`openai/gpt-5-nano`**（\$0.05 / \$0.40 per 1M，`reasoning_effort: "minimal"`，單次上限 `5s`）。
-  4. **`openai/gpt-4.1-nano`**（\$0.10 / \$0.40 per 1M，無思考 Token 開銷，單次上限 `5s`）。
-- **降級規則**：上述自動鏈只在 `vercelModel` 留空／`none` 時生效；主模型若限流、逾時、被拒或格式異常，會自動降級到後面三個昔日超低價模型。**若設定 `vercelModel`**（例如 `deepseek/deepseek-v4.1-flash-1214`）則只使用該模型，不再附加其他 Vercel 備援，也不會退回 Google 翻譯。
-- **費用與免費額度**：**免費用戶每月含 \$5 免費額度**（自首次請求起算，每 30 天重置，按上游模型原價計費無加成；依每首約 600 input + 500 output tokens 估算，按目錄標價主模型 DeepSeek 單首約 \$0.00065，每月 \$5 約可翻譯 **7,500–7,900 首歌**；Gateway 若路由到較低價上游實際可翻更多。若降級到 Gemini 2.5 Flash-Lite／GPT-5 Nano／GPT-4.1 Nano，單首約 \$0.00023–\$0.00026，約可翻譯 19,000–21,000 首）。
-- **為什麼不選高價旗艦**：例如 `openai/gpt-4o`（\$2.50 / \$10.00 per 1M，單首約 \$0.0065、\$5 僅約 770 首，比 DeepSeek 主模型貴約 10 倍）不會列入預設。
-- **不選非免費層模型**：`google/gemini-3.5-flash-lite`、`google/gemini-3.1-flash-lite` 等目前不適用免費層額度（免費層會回 HTTP 403），只適合作為已購買付費額度時的手動 `vercelModel` 選項。**舊版預設 `google/gemini-3.5-flash-lite` 若仍留在舊參數中，現在會視為你指定的單一模型**：遇到 HTTP 403 不會再自動改試 DeepSeek，請把 `vercelModel` 改回 `none`／留空以使用新預設鏈。若曾手動固定 `google/gemini-2.5-flash-lite`，也請改回 `none`／留空才會套用新的主模型；若手動設為高價旗艦模型，日誌會提示 `config warning`。
-- **官方注意事項**：需先在 Vercel 團隊綁定有效付款方式（信用卡驗證）才會啟用免費 \$5 額度（Auto-reload 預設關閉，不會自動扣款）；一旦購買付費 AI Gateway 額度，團隊會轉為付費層且每月 \$5 免費額度將停止。免費層僅開放 Free-Tier 可用模型：自動模式下單一模型回傳 HTTP 403／429 會自動切換下一個平價 Vercel 模型；若為 401 金鑰無效、402 額度用盡或帳戶需驗證付款方式，則立即把整組 Vercel 冷卻 10 分鐘並降級至 OpenRouter。手動指定 `vercelModel` 時只會試該模型。
-- **Vercel 失敗後接 Grok**：原本 Vercel 排在 Grok 之後，若同時開兩家會先試 Grok。想「Vercel 優先、失敗才發 Grok」可設 `aiOrder=vercel,grok`（見 [自訂順序](lyrics.md#自訂順序只使用列出的供應商aiorder)）：`aiOrder` 會限制只呼叫列出的供應商並依序嘗試，`strictModel=true` 時列出的供應商即使沒填 `*Model` 也會用預設模型（Grok → `grok-4.3`；Vercel → DeepSeek 預設鏈）。Vercel 回 402／403／429 等快速錯誤時，Grok 幾乎可用完整 15s；若 Vercel 是慢慢逾時，請見下方 [逾時預算](#逾時預算與冷卻) 的保留時間說明。
+- **預設模型**：**`deepseek/deepseek-v4.1-flash-1214`**（\$0.25 / \$1.00 per 1M，`reasoning_effort: "none"`；2026-12 新世代，官方模型卡標示 552B MoE／8B・16B 啟動參數／1M 上下文，屬大型模型而非 Lite 等級，中文語境與歌詞意譯品質遠優於超輕量模型；單次上限 `15s`，指定模型／`strictModel` 單獨使用時可吃滿，自動模式受 12.5s 截止限制）。
+- **失敗與降級規則**：Vercel 預設不再於同供應商內降級至 `google/gemini-2.5-flash-lite`、`openai/gpt-5-nano` 或 `openai/gpt-4.1-nano`（避免品質較差的譯文消耗額度並寫入 7 天快取）。當 `deepseek/deepseek-v4.1-flash-1214` 限流、逾時、401/402/403、被拒或格式異常時，會直接交棒給下一個已啟用的供應商（例如 OpenRouter → Cloudflare → 免費 Google 翻譯）；若開啟 `strictModel=true` 或手動指定 `vercelModel`，失敗則保留原文不退回 Google 翻譯。
+- **費用與免費額度**：**免費用戶每月含 \$5 免費額度**（自首次請求起算，每 30 天重置，按上游模型原價計費無加成；依每首約 600 input + 500 output tokens 估算，按目錄標價 DeepSeek 單首約 \$0.00065，每月 \$5 約可翻譯 **7,500–7,900 首歌**；Gateway 若路由到較低價上游實際可翻更多）。
+- **為什麼不選高價旗艦**：例如 `openai/gpt-4o`（\$2.50 / \$10.00 per 1M，單首約 \$0.0065、\$5 僅約 770 首，比 DeepSeek 預設模型貴約 10 倍）不會列入預設。
+- **不選非免費層模型**：`google/gemini-3.5-flash-lite`、`google/gemini-3.1-flash-lite` 等目前不適用免費層額度（免費層會回 HTTP 403），只適合作為已購買付費額度時的手動 `vercelModel` 選項。想改用其他 Vercel 模型（例如 `openai/gpt-5-nano`、`openai/gpt-4.1-nano`）仍可手動填入 `vercelModel` 覆寫；若手動設為舊版 `google/gemini-3.5-flash-lite` 或 `google/gemini-2.5-flash-lite`，請改回 `none`／留空才會套用預設的 DeepSeek 模型；若手動設為高價旗艦模型，日誌會提示 `config warning`。
+- **官方注意事項**：需先在 Vercel 團隊綁定有效付款方式（信用卡驗證）才會啟用免費 \$5 額度（Auto-reload 預設關閉，不會自動扣款）；一旦購買付費 AI Gateway 額度，團隊會轉為付費層且每月 \$5 免費額度將停止。若回傳 401 金鑰無效、402 額度用盡或帳戶需驗證付款方式，會將 Vercel 冷卻 10 分鐘並直接往下一層（例如 OpenRouter）。
+- **Vercel 失敗後接 Grok**：原本 Vercel 排在 Grok 之後，若同時開兩家會先試 Grok。想「Vercel 優先、失敗才發 Grok」可設 `aiOrder=vercel,grok`（見 [自訂順序](lyrics.md#自訂順序只使用列出的供應商aiorder)）：`aiOrder` 會限制只呼叫列出的供應商並依序嘗試，`strictModel=true` 時列出的供應商即使沒填 `*Model` 也會用預設模型（Grok → `grok-4.3`；Vercel → `deepseek/deepseek-v4.1-flash-1214`）。Vercel 回 402／403／429 等快速錯誤時，Grok 幾乎可用完整 15s；若 Vercel 是慢慢逾時，請見下方 [逾時預算](#逾時預算與冷卻) 的保留時間說明。
 
 ## OpenRouter 免費模型
 
@@ -103,8 +99,8 @@
 - **指定任何 `*Model` 或 `strictModel=true`**（不退回 Google）：總預算為 `17s`；因不退回 Google，不再保留 2s 給 Google，**AI 截止為 `17s`**（模組 `timeout=18s`、Spotify 硬限制 `20s`）。
 - **各供應商單次上限**：
   - 重型 Gemini（`gemini-helium`／`gemini-4-hydrogen` 等非 flash-lite）：`4s`；逾時立即冷卻 5 分鐘並跳轉 `gemini-3.5-flash-lite`。
-  - 其餘 Gemini 與 Vercel 備援模型：`5s`。
-- Vercel 主模型 DeepSeek V4.1 Flash 1214：`15s`（原本 7s 對 60 行以上歌詞太短，容易逾時）。
+  - 其餘 Gemini 與其他手動指定的 Vercel 模型：`5s`。
+- Vercel 預設模型 DeepSeek V4.1 Flash 1214：`15s`（原本 7s 對 60 行以上歌詞太短，容易逾時）。
 - 官方 DeepSeek、官方 Grok、OpenRouter 與 Cloudflare：`15s`。
 - 實際仍受層級預算限制：指定模型／`strictModel` 單獨使用時可吃滿各供應商上限（Vercel DeepSeek／官方 DeepSeek／Grok／OpenRouter／Cloudflare 為 15s）；自動模式受 12.5s AI 截止限制最多 12.5s。
 - **小型顯式接替鏈的 Grok 保留時間**：在指定模型／`strictModel` 模式且同時配置 Vercel→Grok（例如 `aiOrder=vercel,grok`，啟用的層級 ≤3）時，會替下游 Grok 保留 `7s`：Vercel 約可用 `10s`，Vercel 失敗後 Grok 約有 `7s`。若 Vercel 很快失敗（402／403／429），Grok 仍可用幾乎完整的 15s；若 Vercel 是慢慢逾時，Grok 只剩約 7s，長歌詞搭配 `grok-4.7` 可能仍偏慢，建議 fallback 用較快的 `grok-4.3`（`grokModel` 留空即預設）或只使用 Vercel。

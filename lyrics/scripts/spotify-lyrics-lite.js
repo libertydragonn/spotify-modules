@@ -1,6 +1,6 @@
 /**
  * Auto-generated from lyrics/src/{core,entry-lite}.js by node lyrics/tools/build-lyrics.mjs
- * (unminified JS for auditability). Do not edit directly. Source SHA-256: bd7696ddd653fcbdab5f75a2c3622b7a2231800400d754cfd7a9577496fce85b
+ * (unminified JS for auditability). Do not edit directly. Source SHA-256: 9054c521d26ef9eca543116eafd0b463ba2934bdc2b3b11a5ee5cc68d37bff39
  *
  * Spotify Lyrics Translation Lite — Google Translate only (zero-dependency, unminified).
  * Lightweight variant of spotify-lyrics.js for older devices (3GB/4GB RAM) or users who do not need
@@ -39,7 +39,7 @@ const PROVIDER_COOLDOWN_MS = 5 * 60 * 1000;
 // Bump SCRIPT_VERSION on every behavior change: stored AI cooldowns from an older script (or from a
 // different provider/model configuration) are ignored automatically, so updating the module never
 // leaves the user stuck on a stale cooldown unless they explicitly want to keep it.
-const SCRIPT_VERSION = "2026-12-29.1";
+const SCRIPT_VERSION = "2026-12-29.2";
 const CACHE_STORE_KEY = "spotify_lyrics_cache_v1";
 const CLEAR_CACHE_STORE_KEY = "spotify_lyrics_clear_cache";
 const CLEAR_CACHE_STATE_KEY = "spotify_lyrics_clear_cache_state_v1";

@@ -5,7 +5,7 @@
 #!system = iOS,iPadOS,macOS
 #!homepage = https://github.com/libertydragonn/spotify-modules
 #!icon = https://raw.githubusercontent.com/libertydragonn/spotify-modules/862aeb080afb6c4e8d499cef00841fa07c0e603f/icons/spotify.png
-#!date = 2026-12-28
+#!date = 2026-12-29
 
 [Argument]
 lang = select,"zh-TW","zh-CN","en","ja","ko","fr","de","es",tag=目標語言（lang）,desc=選擇翻譯目標語言代碼（預設 zh-TW）

@@ -5,7 +5,7 @@
 #!system = iOS,iPadOS,macOS
 #!homepage = https://github.com/libertydragonn/spotify-modules
 #!icon = https://raw.githubusercontent.com/libertydragonn/spotify-modules/862aeb080afb6c4e8d499cef00841fa07c0e603f/icons/spotify.png
-#!date = 2026-12-28
+#!date = 2026-12-29
 
 [Argument]
 lang = select,"zh-TW","zh-CN","en","ja","ko","fr","de","es",tag=目標語言（lang）,desc=選擇翻譯目標語言代碼（預設 zh-TW）
@@ -26,7 +26,7 @@ grokKey = input,"",tag=Grok API Key（選填）,desc=官方 Grok API Key（conso
 grokModel = input,"",tag=Grok 模型（選填）,desc=留空用預設 grok-4.3；填了如 grok-4.7（low reasoning）則只使用該模型
 useVercel = switch,true,tag=啟用 Vercel AI Gateway,desc=Free Tier 綁卡驗證後每月含 $5 免費額度；關閉可暫停而不需清空 vercelKey
 vercelKey = input,"",tag=Vercel API Key（選填）,desc=Vercel AI Gateway API Key；留空則跳過
-vercelModel = input,"",tag=Vercel 模型（選填）,desc=留空用預設鏈（deepseek/deepseek-v4.1-flash-1214 → google/gemini-2.5-flash-lite → openai/gpt-5-nano → openai/gpt-4.1-nano）；勿填 openai/gpt-4o 等高價模型
+vercelModel = input,"",tag=Vercel 模型（選填）,desc=留空用預設 deepseek/deepseek-v4.1-flash-1214；填了只用該模型（勿填 openai/gpt-4o 等高價模型）
 useOpenrouter = switch,true,tag=啟用 OpenRouter,desc=免費層每分鐘 20 次、每日 50 次（儲值 $10 後每日 1,000 次）；關閉可暫停而不需清空 openrouterKey
 openrouterKey = input,"",tag=OpenRouter API Key（選填）,desc=OpenRouter API Key；留空則跳過
 openrouterModel = input,"",tag=OpenRouter 模型（選填）,desc=留空或填 google/gemma-4-26b-a4b-it:free 會走免費接替鏈；填其他模型則只使用該模型
