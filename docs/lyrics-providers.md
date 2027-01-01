@@ -53,7 +53,7 @@
 - **請求端點**：`https://ai-gateway.vercel.sh/v1/chat/completions`。
 - **預設模型**：**`deepseek/deepseek-v4.1-flash-1214`**（\$0.25 / \$1.00 per 1M，`reasoning_effort: "none"`；2026-12 新世代，官方模型卡標示 552B MoE／8B・16B 啟動參數／1M 上下文，屬大型模型而非 Lite 等級，中文語境與歌詞意譯品質遠優於超輕量模型；單次上限 `15s`，指定模型／`strictModel` 單獨使用時可吃滿，自動模式受 12.5s 截止限制）。
 - **失敗與降級規則**：Vercel 預設不再於同供應商內降級至 `google/gemini-2.5-flash-lite`、`openai/gpt-5-nano` 或 `openai/gpt-4.1-nano`（避免品質較差的譯文消耗額度並寫入 7 天快取）。當 `deepseek/deepseek-v4.1-flash-1214` 限流、逾時、401/402/403、被拒或格式異常時，會直接交棒給下一個已啟用的供應商（例如 OpenRouter → Cloudflare → 免費 Google 翻譯）；若開啟 `strictModel=true` 或手動指定 `vercelModel`，失敗則保留原文不退回 Google 翻譯。
-- **費用與免費額度**：**免費用戶每月含 \$5 免費額度**（自首次請求起算，每 30 天重置，按上游模型原價計費無加成；依每首約 600 input + 500 output tokens 估算，按目錄標價 DeepSeek 單首約 \$0.00065，每月 \$5 約可翻譯 **7,500–7,900 首歌**；Gateway 若路由到較低價上游實際可翻更多）。
+- **費用與免費額度**：**免費用戶每月含 \$5 免費額度**（每月 1 號重置，按上游模型原價計費無加成；依每首約 600 input + 500 output tokens 估算，按目錄標價 DeepSeek 單首約 \$0.00065，每月 \$5 約可翻譯 **7,500–7,900 首歌**；Gateway 若路由到較低價上游實際可翻更多）。
 - **為什麼不選高價旗艦**：例如 `openai/gpt-4o`（\$2.50 / \$10.00 per 1M，單首約 \$0.0065、\$5 僅約 770 首，比 DeepSeek 預設模型貴約 10 倍）不會列入預設。
 - **不選非免費層模型**：`google/gemini-3.5-flash-lite`、`google/gemini-3.1-flash-lite` 等目前不適用免費層額度（免費層會回 HTTP 403），只適合作為已購買付費額度時的手動 `vercelModel` 選項。想改用其他 Vercel 模型（例如 `openai/gpt-5-nano`、`openai/gpt-4.1-nano`）仍可手動填入 `vercelModel` 覆寫；若手動設為舊版 `google/gemini-3.5-flash-lite` 或 `google/gemini-2.5-flash-lite`，請改回 `none`／留空才會套用預設的 DeepSeek 模型；若手動設為高價旗艦模型，日誌會提示 `config warning`。
 - **官方注意事項**：需先在 Vercel 團隊綁定有效付款方式（信用卡驗證）才會啟用免費 \$5 額度（Auto-reload 預設關閉，不會自動扣款）；一旦購買付費 AI Gateway 額度，團隊會轉為付費層且每月 \$5 免費額度將停止。若回傳 401 金鑰無效、402 額度用盡或帳戶需驗證付款方式，會將 Vercel 冷卻 10 分鐘並直接往下一層（例如 OpenRouter）。
