@@ -52,7 +52,7 @@
 | 1 | **Google Gemini**：`gemini-helium` → `gemini-4-hydrogen` → `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite` | 免費層合計每日約 1,040 次（免綁卡） | [Gemini 詳細](lyrics-providers.md#google-gemini) |
 | 2 | **官方 DeepSeek**：`deepseek-flash`（DeepSeek-V4.1-Flash-1214） | 付費餘額制（官方直連） | [DeepSeek 詳細](lyrics-providers.md#官方-deepseek) |
 | 3 | **官方 Grok**：`grok-4.3` | 所有付費 Grok 會員含 API，用量計入每週 included usage | [Grok 詳細](lyrics-providers.md#官方-grok) |
-| 4 | **Vercel AI Gateway**：`deepseek/deepseek-v4.1-flash-1214` | 每月 \$5 免費額度（每月 1 號重置，需綁付款方式驗證） | [Vercel 詳細](lyrics-providers.md#vercel-ai-gateway) |
+| 4 | **Vercel AI Gateway**：`deepseek/deepseek-v4.1-flash-1214` | 每 30 天 \$5 免費額度（自首次請求起算，需綁付款方式驗證） | [Vercel 詳細](lyrics-providers.md#vercel-ai-gateway) |
 | 5 | **OpenRouter 免費鏈**：`google/gemma-4-26b-a4b-it:free` → `nvidia/nemotron-3.5-lightning:free` → `google/gemma-4-31b-it:free` | 免費：每分鐘 20 次、每日 50 次；儲值 \$10 後每日 1,000 次 | [OpenRouter 詳細](lyrics-providers.md#openrouter-免費模型) |
 | 6 | **Cloudflare Workers AI**：`@cf/meta/llama-3.3-70b-instruct-fp8-fast` | 免費層每日 10,000 Neurons | [Cloudflare 詳細](lyrics-providers.md#cloudflare-workers-ai) |
 | 7 | **免費 Google 翻譯**（保底） | 免費 | [Google 翻譯詳細](lyrics-providers.md#免費-google-翻譯保底) |
